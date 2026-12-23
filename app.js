@@ -35,9 +35,17 @@
     return {
       settings: {
         displayName: "Athlete",
-        age: 18,
-        heightCm: 175,
-        defaultWeightKg: 83,
+        sex: null,
+        age: null,
+        heightCm: null,
+        defaultWeightKg: null,
+        bodyFatPct: null,
+        musclePct: null,
+        measuredBmr: null,
+        activityLevel: null,
+        experienceLevel: null,
+        primaryGoal: null,
+        bmrFormula: "auto",
         weightUnit: "kg",
         lengthUnit: "cm",
         waterUnit: "ml",
@@ -52,28 +60,15 @@
       prs: [],
       customFoods: [],
       foodOverrides: {},
-      favoriteFoodIds: ["fd_soy_pro", "fd_chk_raw", "fd_tender_raw", "fd_tilapia_raw", "fd_rice_ckd"],
+      favoriteFoodIds: [],
       recipes: [],
       meals: ["เช้า (Breakfast)", "กลางวัน (Lunch)", "เย็น (Dinner)", "ของว่าง (Snacks)"],
       foodLogs: [],
       mealNotes: {},
       waterLogs: [],
       activityLogs: {},
-      nutritionGoals: [
-        {
-          effectiveFrom: "2026-01-01",
-          goalType: "fat_loss",
-          calories: 2050,
-          caloriesMin: 2000,
-          caloriesMax: 2100,
-          protein: 160,
-          carbs: 215,
-          fat: 60,
-          fiber: 30,
-          sodium: 2300,
-          waterMl: 3000
-        }
-      ],
+      nutritionGoals: [],
+      goalHistory: [],
       bodyMeasurements: [],
       inbodyLogs: [],
       progressPhotos: [],
@@ -84,20 +79,24 @@
 
   function mergeLoadedState(parsed) {
     const base = defaultState();
+    const rawGoals = Array.isArray(parsed.nutritionGoals) ? parsed.nutritionGoals : [];
+    const normalizedGoals = rawGoals.map((g) => ({
+      ...g,
+      source: g.source || "manual"
+    }));
     return {
       ...base,
       ...parsed,
       settings: { ...base.settings, ...(parsed.settings || {}) },
       foodOverrides: parsed.foodOverrides && typeof parsed.foodOverrides === "object" ? parsed.foodOverrides : {},
       mealNotes: parsed.mealNotes && typeof parsed.mealNotes === "object" ? parsed.mealNotes : {},
-      favoriteFoodIds: Array.isArray(parsed.favoriteFoodIds) ? parsed.favoriteFoodIds : base.favoriteFoodIds,
+      favoriteFoodIds: Array.isArray(parsed.favoriteFoodIds) ? parsed.favoriteFoodIds : [],
       customFoods: Array.isArray(parsed.customFoods)
         ? parsed.customFoods.map((f) => ({ ...f, cat: normalizeFoodCategory(f.cat) }))
         : [],
       recipes: Array.isArray(parsed.recipes) ? parsed.recipes : [],
-      nutritionGoals: Array.isArray(parsed.nutritionGoals) && parsed.nutritionGoals.length > 0
-        ? parsed.nutritionGoals
-        : base.nutritionGoals
+      nutritionGoals: normalizedGoals,
+      goalHistory: Array.isArray(parsed.goalHistory) ? parsed.goalHistory : []
     };
   }
 
@@ -142,6 +141,10 @@
     openMealNoteKey: null,
     favQuickMeal: state.meals[0] || "เช้า (Breakfast)",
     nutrAnalyticsDays: 7,
+    calcBmrFormula: state.settings.bmrFormula || "auto",
+    calcGoalType: state.settings.primaryGoal || "fat_loss",
+    calcIntensity: "moderate",
+    calcCustomPct: "",
     bodyTab: "inbody", // inbody | metrics | photos
     bodyRange: "90d",
     inbodyFormOpen: false,
@@ -371,10 +374,13 @@
   }
 
   function activeNutritionGoalFor(dateStr) {
-    const valid = state.nutritionGoals
-      .filter((g) => g.effectiveFrom <= dateStr)
-      .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom));
-    return valid[0] || null;
+    return C.resolveActiveNutritionGoal(state.nutritionGoals, dateStr, null);
+  }
+
+  function goalSourceBadge(source) {
+    if (source === "recommended") return `<span class="badge badge-cooked">Recommended</span>`;
+    if (source === "system_default") return `<span class="badge badge-warn">System Default</span>`;
+    return `<span class="badge badge-raw">Manual</span>`;
   }
 
   function mealNoteKey(dateStr, meal) {
@@ -605,6 +611,7 @@
           </div>
           <div class="row">
             <button class="btn btn-primary btn-sm" data-goto="nutrition">+ บันทึกอาหาร</button>
+            <button class="btn btn-outline btn-sm" data-goto="nutrition" data-subtab="goals">🎯 เป้าหมาย &amp; TDEE</button>
             <button class="btn btn-outline btn-sm" data-goto="workout">🏋️ เริ่มซ้อม</button>
             <button class="btn btn-outline btn-sm" data-goto="body">⚖️ บันทึกน้ำหนัก</button>
             <button class="btn btn-outline btn-sm" id="dash-add-water">💧 +500 ml</button>
@@ -620,8 +627,8 @@
                   <div class="card-sub" style="margin-bottom:2px">พลังงานวันนี้ (Calories)</div>
                   <div class="kpi-val">${C.fmt(agg.totals.calories, 0, "0")} <span class="kpi-unit">/ ${formatCalorieTarget(goal)} kcal</span></div>
                   ${goal
-                    ? `<div class="card-sub" style="margin:6px 0 8px">${remainingCaloriesSummary(agg.totals.calories, goal)}</div>`
-                    : `<button class="btn btn-ghost btn-sm" data-goto="nutrition" data-subtab="analytics" style="padding-left:0;color:var(--brand)">ตั้งเป้าหมาย + คำนวณ TDEE →</button>`}
+                    ? `<div class="card-sub" style="margin:6px 0 8px">${remainingCaloriesSummary(agg.totals.calories, goal)} ${goalSourceBadge(goal.source)}</div>`
+                    : `<button class="btn btn-ghost btn-sm" data-goto="nutrition" data-subtab="goals" style="padding-left:0;color:var(--brand)">ตั้งเป้าหมาย + คำนวณ TDEE →</button>`}
                   <div class="grid grid-3" style="gap:8px;font-size:11.5px">
                     <div><span style="color:#38bdf8">●</span> P <b>${C.fmt(agg.totals.protein, 0, "0")}</b>/${goal?.protein ?? "—"}g${goal ? progressBar(agg.totals.protein, goal.protein, "#38bdf8") : ""}</div>
                     <div><span style="color:#f59e0b">●</span> C <b>${C.fmt(agg.totals.carbs, 0, "0")}</b>/${goal?.carbs ?? "—"}g${goal ? progressBar(agg.totals.carbs, goal.carbs, "#f59e0b") : ""}</div>
@@ -1124,7 +1131,7 @@
     const foods = allFoods();
     const needsDataCount = foods.filter((f) => foodQualityInfo(f).missing).length;
     const favFoods = foods.filter((f) => isFavFood(f.id));
-    const activeTab = ui.nutritionTab === "goals" ? "analytics" : ui.nutritionTab;
+    const activeTab = ui.nutritionTab;
     let content = "";
 
     if (activeTab === "foods") {
@@ -1389,8 +1396,303 @@
             }).join("")}
           </div>
         </div>`;
+    } else if (activeTab === "goals") {
+      // TAB 5: UNIVERSAL BODY PROFILE, TDEE CALCULATOR & ACTIVE NUTRITION GOALS (Sections A / B / C)
+      const today = C.todayStr();
+      const s = state.settings;
+      const latestInBody = [...(state.inbodyLogs || [])].sort((a, b) => b.measuredAt.localeCompare(a.measuredAt))[0] || null;
+      const latestBody = state.bodyMeasurements.slice().sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+      const activeGoal = activeNutritionGoalFor(today);
+
+      const calcGoalKey = ui.calcGoalType && C.GOAL_PRESETS[ui.calcGoalType] ? ui.calcGoalType : (s.primaryGoal && C.GOAL_PRESETS[s.primaryGoal] ? s.primaryGoal : "fat_loss");
+      const goalCfg = C.GOAL_PRESETS[calcGoalKey];
+      const calcIntensity = ui.calcIntensity && goalCfg.intensities[ui.calcIntensity] ? ui.calcIntensity : goalCfg.defaultIntensity;
+      const calcRec = C.calculateTDEE({
+        sex: s.sex,
+        age: s.age,
+        heightCm: s.heightCm,
+        weightKg: s.defaultWeightKg,
+        activityLevel: s.activityLevel,
+        goalType: calcGoalKey,
+        intensity: calcIntensity,
+        customAdjustmentPct: ui.calcCustomPct === "" ? null : Number(ui.calcCustomPct),
+        bodyFatPct: s.bodyFatPct,
+        musclePct: s.musclePct,
+        measuredBmr: s.measuredBmr,
+        bmrFormula: ui.calcBmrFormula || s.bmrFormula || "auto",
+        experienceLevel: s.experienceLevel
+      });
+
+      const adaptive = C.estimateAdaptiveTDEE({
+        today,
+        foodLogs: state.foodLogs,
+        mealNotes: state.mealNotes,
+        bodyMeasurements: state.bodyMeasurements,
+        inbodyLogs: state.inbodyLogs || [],
+        activeGoal,
+        weekStartDay: s.weekStartDay || 1,
+        weeks: 4
+      });
+
+      const fieldLabels = {
+        sex: "เพศ (Biological Sex)",
+        age: "อายุ (Age)",
+        heightCm: "ส่วนสูง (Height cm)",
+        weightKg: "น้ำหนักตัว (Weight kg)",
+        activityLevel: "ระดับกิจกรรม (Activity Level)",
+        goalType: "เป้าหมายหลัก (Primary Goal)",
+        bodyFatPct: "% ไขมัน (Body Fat %)",
+        measuredBmr: "BMR จากเครื่องวัด (Measured BMR)"
+      };
+      const activeMacroCheck = activeGoal
+        ? C.verifyMacroCalories(activeGoal.protein, activeGoal.carbs, activeGoal.fat, activeGoal.calories)
+        : null;
+      const historyRows = (state.goalHistory && state.goalHistory.length > 0 ? state.goalHistory : state.nutritionGoals)
+        .slice()
+        .sort((a, b) => (b.effectiveFrom || "").localeCompare(a.effectiveFrom || "") || (b.createdAt || "").localeCompare(a.createdAt || ""));
+
+      content = `
+        <div class="stack">
+          <!-- SECTION A: BODY PROFILE -->
+          <div class="card stack" style="gap:12px">
+            <div class="row-between">
+              <div>
+                <div class="card-title" style="margin:0">A. BODY PROFILE — ข้อมูลร่างกายและกิจกรรม (เฉพาะบัญชีนี้)</div>
+                <div class="card-sub" style="margin:2px 0 0">รองรับผู้ใช้ทุกกลุ่ม ไม่มีค่าตายตัวแทนคุณ · การบันทึก Body Profile จะไม่เขียนทับเป้าหมายที่ใช้อยู่จริงโดยอัตโนมัติ</div>
+              </div>
+              ${(latestInBody || latestBody) ? `<button type="button" class="btn btn-outline btn-sm" id="sync-profile-body-btn">🔄 ดึงน้ำหนัก/%ไขมัน/BMR ล่าสุดจากบันทึกสัดส่วน</button>` : ""}
+            </div>
+            <form id="body-profile-form" class="grid grid-4" style="gap:10px">
+              <div class="field"><label>เพศสำหรับสูตร BMR (Biological Sex) *</label>
+                <select id="bp-sex">
+                  <option value="">-- ยังไม่ได้ระบุ --</option>
+                  <option value="male" ${s.sex === "male" ? "selected" : ""}>ชาย (Male)</option>
+                  <option value="female" ${s.sex === "female" ? "selected" : ""}>หญิง (Female)</option>
+                </select>
+              </div>
+              <div class="field"><label>อายุ (ปี) *</label><input type="number" min="10" max="110" id="bp-age" value="${s.age ?? ""}" placeholder="เช่น 24" /></div>
+              <div class="field"><label>ส่วนสูง (cm) *</label><input type="number" step="0.1" min="51" max="299" id="bp-ht" value="${s.heightCm ?? ""}" placeholder="เช่น 170" /></div>
+              <div class="field"><label>น้ำหนักตัวปัจจุบัน (kg) *</label><input type="number" step="0.1" min="20" max="400" id="bp-wt" value="${s.defaultWeightKg ?? ""}" placeholder="เช่น 68.5" /></div>
+
+              <div class="field" style="grid-column:span 2"><label>ระดับกิจกรรม (Activity Level) *</label>
+                <select id="bp-act">
+                  <option value="">-- เลือกระดับกิจกรรม --</option>
+                  ${C.ACTIVITY_LEVELS.map((a) => `<option value="${a.id}" ${s.activityLevel === a.id ? "selected" : ""}>${esc(a.label)} — ${esc(a.desc)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label>เป้าหมายหลัก (Primary Goal) *</label>
+                <select id="bp-goal">
+                  <option value="">-- เลือกเป้าหมายหลัก --</option>
+                  ${Object.entries(C.GOAL_PRESETS).map(([k, v]) => `<option value="${k}" ${s.primaryGoal === k ? "selected" : ""}>${esc(v.label)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label>ประสบการณ์ฝึก (ไม่บังคับ)</label>
+                <select id="bp-exp">
+                  <option value="">ไม่ระบุ</option>
+                  <option value="beginner" ${s.experienceLevel === "beginner" ? "selected" : ""}>มือใหม่ (Beginner)</option>
+                  <option value="intermediate" ${s.experienceLevel === "intermediate" ? "selected" : ""}>ปานกลาง (Intermediate)</option>
+                  <option value="advanced" ${s.experienceLevel === "advanced" ? "selected" : ""}>ขั้นสูง (Advanced)</option>
+                </select>
+              </div>
+
+              <div class="field"><label>% ไขมัน — Body Fat % (ไม่บังคับ)</label><input type="number" step="0.1" min="3" max="65" id="bp-bf" value="${s.bodyFatPct ?? ""}" placeholder="ใช้สำหรับ Katch-McArdle" /></div>
+              <div class="field"><label>% กล้ามเนื้อ — Muscle % (ไม่บังคับ)</label><input type="number" step="0.1" min="10" max="75" id="bp-mpct" value="${s.musclePct ?? ""}" placeholder="แสดงมวลกล้ามเนื้อ" /></div>
+              <div class="field"><label>BMR จากเครื่องวัด (kcal, ไม่บังคับ)</label><input type="number" min="600" max="5000" id="bp-bmr" value="${s.measuredBmr ?? ""}" placeholder="เช่น จาก InBody" /></div>
+              <div class="field" style="justify-content:flex-end">
+                <button type="submit" class="btn btn-primary btn-sm">💾 บันทึก Body Profile</button>
+              </div>
+            </form>
+            <div style="font-size:11.5px;color:var(--muted)">
+              ℹ️ <b>หมายเหตุ Activity Factor:</b> เป็นค่าประมาณการทางสถิติ ไม่ใช่การวัดพลังงานจริง <b>ห้ามนำแคลอรี่จากการออกกำลังกายมาบวกซ้ำ</b> หากระดับกิจกรรมที่เลือกได้รวมการซ้อมเหล่านั้นไว้แล้ว
+            </div>
+          </div>
+
+          <!-- SECTION B: TDEE CALCULATOR & RECOMMENDATION ENGINE -->
+          <div class="card stack" style="gap:12px">
+            <div class="row-between">
+              <div>
+                <div class="card-title" style="margin:0">B. TDEE CALCULATOR &amp; RECOMMENDATION ENGINE</div>
+                <div class="card-sub" style="margin:2px 0 0">ทดลองปรับสูตรและระดับความเข้มข้นได้อิสระ — เป้าหมายจริง (Active Goal) จะยังไม่เปลี่ยนจนกว่าคุณจะกด <b>Apply Recommendation</b> และยืนยัน</div>
+              </div>
+            </div>
+
+            <div class="grid grid-4" style="gap:10px;background:var(--surface-alt);padding:12px;border-radius:12px">
+              <div class="field"><label>สูตร BMR</label>
+                <select id="calc-bmr-formula">
+                  <option value="auto" ${(ui.calcBmrFormula || "auto") === "auto" ? "selected" : ""}>อัตโนมัติ (Measured → Katch-McArdle → Mifflin)</option>
+                  <option value="mifflin_st_jeor" ${ui.calcBmrFormula === "mifflin_st_jeor" ? "selected" : ""}>Mifflin-St Jeor (มาตรฐาน)</option>
+                  <option value="katch_mcardle" ${ui.calcBmrFormula === "katch_mcardle" ? "selected" : ""}>Katch-McArdle (ใช้ % ไขมัน / LBM)</option>
+                  <option value="measured" ${ui.calcBmrFormula === "measured" ? "selected" : ""}>Measured BMR (จากเครื่องวัดโดยตรง)</option>
+                </select>
+              </div>
+              <div class="field"><label>เป้าหมายที่ต้องการคำนวณ</label>
+                <select id="calc-goal-type">
+                  ${Object.entries(C.GOAL_PRESETS).map(([k, v]) => `<option value="${k}" ${calcGoalKey === k ? "selected" : ""}>${esc(v.label)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label>ระดับความเข้มข้น (Preset %)</label>
+                <select id="calc-intensity">
+                  ${Object.entries(goalCfg.intensities).map(([ik, iv]) => `<option value="${ik}" ${calcIntensity === ik ? "selected" : ""}>${esc(iv.label)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label>ปรับ % เอง (ไม่บังคับ เช่น -12 หรือ +8)</label>
+                <input type="number" step="1" min="-35" max="25" id="calc-custom-pct" value="${esc(ui.calcCustomPct)}" placeholder="ว่าง = ใช้ค่า Preset" />
+              </div>
+            </div>
+
+            ${!calcRec.ok ? `
+              <div class="alert alert-warn stack" style="gap:6px">
+                <div><b>⚠️ ข้อมูลใน Body Profile ยังไม่ครบสำหรับคำนวณ TDEE</b></div>
+                <div>กรุณากรอกข้อมูลต่อไปนี้ในส่วน <b>A. BODY PROFILE</b> ด้านบนแล้วกดบันทึก (ระบบไม่เดาค่าแทนคุณ):</div>
+                <div class="row" style="gap:6px">${calcRec.missingFields.map((f) => `<span class="badge badge-danger">${esc(fieldLabels[f] || f)}</span>`).join("")}</div>
+              </div>` : `
+              ${calcRec.warnings.length ? calcRec.warnings.map((w) => `<div class="alert alert-warn">⚠️ ${esc(w)}</div>`).join("") : ""}
+
+              <div class="grid grid-3" style="gap:10px">
+                <div class="card" style="padding:14px;background:var(--surface-alt)">
+                  <div class="card-sub" style="margin:0">1. Estimated BMR</div>
+                  <div class="kpi-val" style="font-size:21px">${C.fmt(calcRec.bmr, 0)} <span class="kpi-unit">kcal/วัน</span></div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:4px">${esc(calcRec.bmrLabel)}<br/>${esc(calcRec.bmrFormulaDetails)}</div>
+                </div>
+                <div class="card" style="padding:14px;background:var(--surface-alt)">
+                  <div class="card-sub" style="margin:0">2. Estimated TDEE (ค่าประมาณ)</div>
+                  <div class="kpi-val" style="font-size:21px;color:var(--info)">${C.fmt(calcRec.tdee, 0)} <span class="kpi-unit">kcal/วัน</span></div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:4px">BMR × ${calcRec.activityMult}${calcRec.lbmKg != null ? ` · LBM ${calcRec.lbmKg} kg` : ""}${calcRec.muscleMassKg != null ? ` · กล้ามเนื้อ ~${calcRec.muscleMassKg} kg` : ""}</div>
+                </div>
+                <div class="card" style="padding:14px;background:var(--surface-alt);border-color:rgba(16,185,129,0.35)">
+                  <div class="card-sub" style="margin:0">3. Recommended Calories (${calcRec.adjustmentPct > 0 ? `+${calcRec.adjustmentPct}%` : `${calcRec.adjustmentPct}%`})</div>
+                  <div class="kpi-val" style="font-size:21px;color:var(--brand)">${C.fmt(calcRec.calories, 0)} <span class="kpi-unit">kcal/วัน</span></div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:4px">ช่วงแนะนำ: ${C.fmt(calcRec.caloriesMin, 0)}–${C.fmt(calcRec.caloriesMax, 0)} kcal</div>
+                </div>
+                <div class="card" style="padding:14px;background:var(--surface-alt)">
+                  <div class="card-sub" style="margin:0">4. Recommended Protein</div>
+                  <div class="kpi-val" style="font-size:20px;color:#38bdf8">${calcRec.protein} <span class="kpi-unit">g/วัน (${calcRec.macroCheck.proteinPct}%)</span></div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:4px">${esc(calcRec.proteinBasis)}</div>
+                </div>
+                <div class="card" style="padding:14px;background:var(--surface-alt)">
+                  <div class="card-sub" style="margin:0">5. Recommended Carbohydrates</div>
+                  <div class="kpi-val" style="font-size:20px;color:#f59e0b">${calcRec.carbs} <span class="kpi-unit">g/วัน (${calcRec.macroCheck.carbsPct}%)</span></div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:4px">ใยอาหารแนะนำ: ${calcRec.fiber} g/วัน · น้ำ ~${calcRec.waterMl} ml</div>
+                </div>
+                <div class="card" style="padding:14px;background:var(--surface-alt)">
+                  <div class="card-sub" style="margin:0">6. Recommended Fat</div>
+                  <div class="kpi-val" style="font-size:20px;color:#a78bfa">${calcRec.fat} <span class="kpi-unit">g/วัน (${calcRec.macroCheck.fatPct}%)</span></div>
+                  <div style="font-size:11px;color:var(--muted);margin-top:4px">รวมมาโคร (4/4/9): ${C.fmt(calcRec.macroCheck.macroCalories, 0)} kcal</div>
+                </div>
+              </div>
+
+              <div class="alert alert-success row-between">
+                <div style="font-size:12.5px">
+                  <b>เหตุผลของคำแนะนำ:</b> ${esc(calcRec.rationale)}
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" id="apply-recommendation-btn">✅ Apply Recommendation เป็นเป้าหมายจริง</button>
+              </div>`}
+          </div>
+
+          <!-- SECTION C: ACTIVE NUTRITION GOAL + COMPARISON VIEW + ADAPTIVE TDEE + MANUAL OVERRIDE -->
+          <div class="card stack" style="gap:14px">
+            <div class="row-between">
+              <div>
+                <div class="card-title" style="margin:0">C. ACTIVE NUTRITION GOAL — เป้าหมายที่ใช้งานจริงในระบบ</div>
+                <div class="card-sub" style="margin:2px 0 0">ลำดับความสำคัญ: 1) Active Manual Target → 2) User-Approved Recommendation → 3) System Default · Dashboard อ่านค่าจากส่วนนี้เท่านั้น</div>
+              </div>
+              ${activeGoal ? goalSourceBadge(activeGoal.source) : `<span class="badge badge-warn">ยังไม่ได้ตั้งเป้าหมายจริง</span>`}
+            </div>
+
+            <!-- Comparison View Table (Section 12) -->
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Metric</th><th class="text-right">Value</th><th>ที่มา / หมายเหตุ</th></tr></thead>
+                <tbody>
+                  <tr><td><b>BMR</b></td><td class="text-right">${calcRec.ok ? `${C.fmt(calcRec.bmr, 0)} kcal` : "—"}</td><td style="font-size:12px;color:var(--muted)">${calcRec.ok ? `Calculated (${esc(calcRec.bmrLabel)})` : "รอข้อมูล Body Profile"}</td></tr>
+                  <tr><td><b>TDEE</b></td><td class="text-right">${calcRec.ok ? `${C.fmt(calcRec.tdee, 0)} kcal` : "—"}</td><td style="font-size:12px;color:var(--muted)">${calcRec.ok ? `Calculated (Activity ×${calcRec.activityMult}, ค่าประมาณ)` : "รอข้อมูล Body Profile"}</td></tr>
+                  <tr><td><b>Recommended Calories</b></td><td class="text-right">${calcRec.ok ? `${C.fmt(calcRec.calories, 0)} kcal (${C.fmt(calcRec.caloriesMin, 0)}–${C.fmt(calcRec.caloriesMax, 0)})` : "—"}</td><td style="font-size:12px;color:var(--muted)">${calcRec.ok ? `Calculated (${esc(C.GOAL_PRESETS[calcRec.goalType].label)}, ${calcRec.adjustmentPct > 0 ? `+${calcRec.adjustmentPct}%` : `${calcRec.adjustmentPct}%`})` : "รอข้อมูล Body Profile"}</td></tr>
+                  <tr><td><b>Active Calories</b></td><td class="text-right"><b style="color:var(--brand)">${activeGoal ? `${formatCalorieTarget(activeGoal)} kcal` : "ยังไม่ได้ตั้ง"}</b></td><td style="font-size:12px">${activeGoal ? `${goalSourceBadge(activeGoal.source)} · มีผลตั้งแต่ ${activeGoal.effectiveFrom}` : `<span style="color:var(--muted)">กด Apply Recommendation หรือกรอก Manual ด้านล่าง</span>`}</td></tr>
+                  <tr><td><b>Protein Target</b></td><td class="text-right"><b style="color:#38bdf8">${activeGoal ? `${activeGoal.protein} g/วัน` : "ยังไม่ได้ตั้ง"}</b></td><td style="font-size:12px;color:var(--muted)">${activeGoal ? `C ${activeGoal.carbs}g · F ${activeGoal.fat}g (รวม ${activeMacroCheck.macroCalories} kcal${activeMacroCheck.consistent ? " ✓" : ` · ต่าง ${activeMacroCheck.diff > 0 ? "+" : ""}${activeMacroCheck.diff} kcal`})` : "—"}</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Adaptive TDEE Estimation (Section 10) -->
+            <div style="background:var(--surface-alt);padding:14px;border-radius:12px" class="stack">
+              <div class="row-between">
+                <div>
+                  <div class="card-title" style="margin:0">📈 Adaptive TDEE Estimation (ประเมิน Maintenance จากข้อมูลจริง 2–4 สัปดาห์)</div>
+                  <div class="card-sub" style="margin:2px 0 0">${esc(adaptive.explanation)}</div>
+                </div>
+                <span class="badge ${adaptive.confidence === "high" ? "badge-cooked" : adaptive.confidence === "medium" ? "badge-raw" : "badge-warn"}">ความเชื่อมั่น: ${esc(adaptive.confidenceLabel)}</span>
+              </div>
+              <div class="grid grid-4" style="gap:10px;font-size:12.5px">
+                <div><div class="card-sub" style="margin:0">Estimated Maintenance</div><b>${adaptive.estimatedMaintenance != null ? `${C.fmt(adaptive.estimatedMaintenance, 0)} kcal/วัน` : "รอข้อมูล ≥ 2 สัปดาห์"}</b></div>
+                <div><div class="card-sub" style="margin:0">Current Calorie Target</div><b>${adaptive.currentCalorieTarget != null ? `${C.fmt(adaptive.currentCalorieTarget, 0)} kcal` : "—"}</b></div>
+                <div><div class="card-sub" style="margin:0">Actual Average Intake</div><b>${adaptive.actualAvgIntake != null ? `${C.fmt(adaptive.actualAvgIntake, 0)} kcal (${adaptive.loggingConsistencyPct}%)` : "—"}</b></div>
+                <div><div class="card-sub" style="margin:0">Weekly Weight Change</div><b>${adaptive.weeklyWeightChangeKg != null ? `${adaptive.weeklyWeightChangeKg >= 0 ? "+" : ""}${adaptive.weeklyWeightChangeKg} kg/สัปดาห์` : "—"}</b></div>
+              </div>
+              ${adaptive.suggestion ? `<div class="alert alert-warn" style="margin:0">💡 ${esc(adaptive.suggestion)}</div>` : ""}
+            </div>
+
+            <!-- Manual Target Override (Section 8) -->
+            <div style="border-top:1px solid var(--border);padding-top:12px">
+              <div class="row-between" style="margin-bottom:8px">
+                <div>
+                  <div class="card-title" style="margin:0">✏️ Manual Target Override (กำหนดเป้าหมายเอง — สร้าง Effective-Dated Version ใหม่)</div>
+                  <div class="card-sub" style="margin:0">ระบบจะไม่เขียนทับเป้าหมาย Manual ของคุณ และไม่แก้ไขประวัติการกินย้อนหลัง</div>
+                </div>
+                <div class="row" style="gap:5px">
+                  <span style="font-size:11px;color:var(--muted)">จัดสัดส่วนมาโครไว:</span>
+                  <button type="button" class="btn btn-outline btn-sm btn-pill" data-macro-ratio="30:40:30">30P / 40C / 30F</button>
+                  <button type="button" class="btn btn-outline btn-sm btn-pill" data-macro-ratio="35:40:25">35P / 40C / 25F</button>
+                  <button type="button" class="btn btn-outline btn-sm btn-pill" data-macro-ratio="25:50:25">25P / 50C / 25F</button>
+                </div>
+              </div>
+              <form id="save-goal-form" class="grid grid-4" style="gap:10px">
+                <div class="field"><label>ประเภทเป้าหมาย</label>
+                  <select id="g-type">
+                    <option value="fat_loss" ${(activeGoal?.goalType || s.primaryGoal) === "fat_loss" ? "selected" : ""}>ลดไขมัน (Fat Loss)</option>
+                    <option value="recomposition" ${(activeGoal?.goalType || s.primaryGoal) === "recomposition" ? "selected" : ""}>ลีนสร้างกล้าม (Recomposition)</option>
+                    <option value="maintenance" ${(activeGoal?.goalType || s.primaryGoal) === "maintenance" ? "selected" : ""}>คงน้ำหนัก (Maintenance)</option>
+                    <option value="muscle_gain" ${(activeGoal?.goalType || s.primaryGoal) === "muscle_gain" ? "selected" : ""}>เพิ่มกล้ามเนื้อ (Muscle Gain)</option>
+                    <option value="custom" ${activeGoal?.goalType === "custom" ? "selected" : ""}>กำหนดเอง (Custom)</option>
+                  </select>
+                </div>
+                <div class="field"><label>มีผลตั้งแต่วันที่ (Effective Date) *</label><input type="date" id="g-date" value="${ui.selectedDate}" required /></div>
+                <div class="field"><label>แคลอรี่ต่ำสุด (Min kcal) *</label><input type="number" id="g-cal-min" value="${activeGoal?.caloriesMin ?? activeGoal?.calories ?? (calcRec.ok ? calcRec.caloriesMin : "")}" required min="800" placeholder="เช่น 1950" /></div>
+                <div class="field"><label>แคลอรี่สูงสุด (Max kcal) *</label><input type="number" id="g-cal-max" value="${activeGoal?.caloriesMax ?? activeGoal?.calories ?? (calcRec.ok ? calcRec.caloriesMax : "")}" required min="800" placeholder="เช่น 2050" /></div>
+                <div class="field"><label>โปรตีน (g/วัน) *</label><input type="number" id="g-pro" value="${activeGoal?.protein ?? (calcRec.ok ? calcRec.protein : "")}" required min="0" /></div>
+                <div class="field"><label>คาร์บ (g/วัน) *</label><input type="number" id="g-carb" value="${activeGoal?.carbs ?? (calcRec.ok ? calcRec.carbs : "")}" required min="0" /></div>
+                <div class="field"><label>ไขมัน (g/วัน) *</label><input type="number" id="g-fat" value="${activeGoal?.fat ?? (calcRec.ok ? calcRec.fat : "")}" required min="0" /></div>
+                <div class="field"><label>ใยอาหาร (g)</label><input type="number" id="g-fib" value="${activeGoal?.fiber ?? (calcRec.ok ? calcRec.fiber : "")}" min="0" /></div>
+                <div class="field"><label>โซเดียมสูงสุด (mg)</label><input type="number" id="g-sod" value="${activeGoal?.sodium ?? 2300}" min="0" /></div>
+                <div class="field"><label>น้ำดื่ม (ml)</label><input type="number" id="g-water" value="${activeGoal?.waterMl ?? (calcRec.ok ? calcRec.waterMl : "")}" min="0" step="100" /></div>
+                <div style="grid-column:span 2;display:flex;align-items:flex-end;justify-content:flex-end;gap:8px">
+                  <button class="btn btn-primary btn-sm" type="submit">💾 บันทึกเป็น Manual Goal Version</button>
+                </div>
+              </form>
+            </div>
+          </div>
+
+          <!-- Effective-Dated Goal Version History (Section 7) -->
+          <div class="card">
+            <div class="card-title">🗂️ ประวัติการเปลี่ยนเป้าหมายโภชนาการ (Effective-Dated Goal History)</div>
+            <div class="card-sub">เก็บทุกเวอร์ชันย้อนหลัง ไม่กระทบ Food Logs หรือวันเก่าที่ผ่านมาแล้ว</div>
+            ${historyRows.length === 0 ? `<div class="empty">ยังไม่มีเป้าหมายที่บันทึกไว้ — กรอก Body Profile แล้วกด Apply Recommendation หรือตั้ง Manual Goal ด้านบน</div>` : `
+              <div class="table-wrap"><table>
+                <thead><tr><th>วันที่มีผล</th><th>ที่มา</th><th>เป้าหมาย</th><th class="text-right">แคลอรี่ (Min–Max)</th><th class="text-right">P / C / F (g)</th><th class="text-right">บันทึกเมื่อ</th></tr></thead>
+                <tbody>${historyRows.map((g) => `
+                  <tr>
+                    <td><b>${g.effectiveFrom}</b></td>
+                    <td>${goalSourceBadge(g.source)}</td>
+                    <td>${esc(C.GOAL_PRESETS[g.goalType]?.label || g.goalType)}</td>
+                    <td class="text-right"><b>${formatCalorieTarget(g)} kcal</b></td>
+                    <td class="text-right">${g.protein} / ${g.carbs} / ${g.fat}</td>
+                    <td class="text-right" style="font-size:11px;color:var(--muted)">${(g.updatedAt || g.createdAt || "").replace("T", " ").slice(0, 16) || "—"}</td>
+                  </tr>
+                `).join("")}</tbody>
+              </table></div>`}
+          </div>
+        </div>`;
     } else if (activeTab === "analytics") {
-      // TAB 5: WEEKLY NUTRITION ANALYTICS & USER NUTRITION SETTINGS
+      // TAB 6: WEEKLY NUTRITION ANALYTICS
       const today = C.todayStr();
       const activeGoal = activeNutritionGoalFor(today);
       const weekly = C.computeWeeklyNutritionAnalytics({
@@ -1404,18 +1706,6 @@
       const calPts = weekly.dayPoints.filter((d) => d.logged && d.calories !== null).map((d) => ({ label: d.date.slice(5), value: d.calories }));
       const proPts = weekly.dayPoints.filter((d) => d.logged && d.protein !== null).map((d) => ({ label: d.date.slice(5), value: d.protein }));
 
-      const latest = state.nutritionGoals.slice().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
-      const latestInBody = [...(state.inbodyLogs || [])].sort((a, b) => b.measuredAt.localeCompare(a.measuredAt))[0] || null;
-      const latestBody = state.bodyMeasurements.slice().sort((a, b) => b.date.localeCompare(a.date))[0] || null;
-      const latestW = latestInBody?.weightKg || latestBody?.weightKg || state.settings.defaultWeightKg || 83;
-      const latestBf = latestInBody?.pbfPct ?? latestBody?.bodyFatPct ?? "";
-      const latestMusclePct = latestInBody?.smmKg && latestInBody?.weightKg
-        ? Number(((latestInBody.smmKg / latestInBody.weightKg) * 100).toFixed(1))
-        : (latestBody?.muscleMassKg && latestBody?.weightKg ? Number(((latestBody.muscleMassKg / latestBody.weightKg) * 100).toFixed(1)) : "");
-      const latestMeasuredBmr = latestInBody?.bmrKcal ?? "";
-      const userAge = state.settings.age || 18;
-      const userHt = state.settings.heightCm || 175;
-
       content = `
         <div class="stack">
           <div class="row-between">
@@ -1426,6 +1716,7 @@
             <div class="row">
               <button class="btn btn-sm btn-pill ${ui.nutrAnalyticsDays === 7 ? "btn-primary" : "btn-outline"}" data-na-days="7">7 วันล่าสุด</button>
               <button class="btn btn-sm btn-pill ${ui.nutrAnalyticsDays === 14 ? "btn-primary" : "btn-outline"}" data-na-days="14">14 วันล่าสุด</button>
+              <button class="btn btn-primary btn-sm btn-pill" data-ntab="goals">🎯 ตั้งเป้าหมาย &amp; คำนวณ TDEE</button>
             </div>
           </div>
 
@@ -1438,7 +1729,7 @@
             <div class="card">
               <div class="card-sub">แคลอรี่เฉลี่ย/วัน (เฉพาะวันที่บันทึก)</div>
               <div class="kpi-val">${C.fmt(weekly.avgCalories, 0, "—")} <span class="kpi-unit">kcal</span></div>
-              <div class="card-sub" style="margin:4px 0 0">เป้า: ${formatCalorieTarget(activeGoal)} kcal</div>
+              <div class="card-sub" style="margin:4px 0 0">เป้า: ${formatCalorieTarget(activeGoal)} kcal ${activeGoal ? goalSourceBadge(activeGoal.source) : ""}</div>
             </div>
             <div class="card">
               <div class="card-sub">โปรตีนเฉลี่ย/วัน</div>
@@ -1462,75 +1753,6 @@
           <div class="grid grid-2">
             <div class="card"><div class="card-title">แคลอรี่รายวัน — เฉพาะวันที่บันทึก (kcal)</div>${svgBarChart(calPts, "#10b981", "kcal")}</div>
             <div class="card"><div class="card-title">โปรตีนรายวัน — เฉพาะวันที่บันทึก (g)</div>${svgBarChart(proPts, "#38bdf8", "g")}</div>
-          </div>
-
-          <div class="card">
-            <div class="card-title">🎯 เป้าหมายโภชนาการรายวัน (รองรับช่วง Calorie Range เช่น 2,000–2,100 kcal)</div>
-            <div class="card-sub">ค่าเริ่มต้นของคุณ: อายุ ${userAge} ปี · สูง ${userHt} cm · น้ำหนัก ${latestW} kg · เป้า 2,000–2,100 kcal · โปรตีน 160 g/วัน (แก้ไขได้ตลอดเวลา)</div>
-            <form id="save-goal-form" class="grid grid-4" style="gap:10px;margin-top:8px">
-              <div class="field"><label>ประเภทเป้าหมาย</label>
-                <select id="g-type">
-                  <option value="fat_loss" ${latest?.goalType === "fat_loss" ? "selected" : ""}>ลดไขมัน (Fat Loss)</option>
-                  <option value="muscle_gain" ${latest?.goalType === "muscle_gain" ? "selected" : ""}>เพิ่มกล้ามเนื้อ (Muscle Gain)</option>
-                  <option value="maintenance" ${latest?.goalType === "maintenance" ? "selected" : ""}>คงน้ำหนัก (Maintenance)</option>
-                  <option value="recomposition" ${latest?.goalType === "recomposition" ? "selected" : ""}>Recomposition</option>
-                  <option value="custom" ${latest?.goalType === "custom" ? "selected" : ""}>กำหนดเอง (Custom)</option>
-                </select>
-              </div>
-              <div class="field"><label>มีผลตั้งแต่วันที่ *</label><input type="date" id="g-date" value="${ui.selectedDate}" required /></div>
-              <div class="field"><label>แคลอรี่ต่ำสุด (Min kcal) *</label><input type="number" id="g-cal-min" value="${latest?.caloriesMin ?? latest?.calories ?? 2000}" required min="800" /></div>
-              <div class="field"><label>แคลอรี่สูงสุด (Max kcal) *</label><input type="number" id="g-cal-max" value="${latest?.caloriesMax ?? latest?.calories ?? 2100}" required min="800" /></div>
-              <div class="field"><label>โปรตีน (g/วัน) *</label><input type="number" id="g-pro" value="${latest?.protein ?? 160}" required min="0" /></div>
-              <div class="field"><label>คาร์บ (g/วัน) *</label><input type="number" id="g-carb" value="${latest?.carbs ?? 215}" required min="0" /></div>
-              <div class="field"><label>ไขมัน (g/วัน) *</label><input type="number" id="g-fat" value="${latest?.fat ?? 60}" required min="0" /></div>
-              <div class="field"><label>ใยอาหาร (g)</label><input type="number" id="g-fib" value="${latest?.fiber ?? 30}" min="0" /></div>
-              <div class="field"><label>โซเดียมสูงสุด (mg)</label><input type="number" id="g-sod" value="${latest?.sodium ?? 2300}" min="0" /></div>
-              <div class="field"><label>น้ำดื่ม (ml)</label><input type="number" id="g-water" value="${latest?.waterMl ?? 3000}" min="0" step="100" /></div>
-              <div style="grid-column:span 2;display:flex;align-items:flex-end;justify-content:flex-end">
-                <button class="btn btn-primary btn-sm" type="submit">💾 บันทึกเป้าหมาย</button>
-              </div>
-            </form>
-          </div>
-
-          <div class="card">
-            <div class="card-title">🧮 ผู้ช่วยคำนวณ TDEE &amp; มาโครแนะนำ (รองรับ % ไขมัน · % กล้ามเนื้อ · BMR จากเครื่องวัด)</div>
-            <div class="card-sub">
-              ลำดับความแม่นยำอัตโนมัติ: <b>1) BMR จากเครื่องวัด (InBody)</b> → <b>2) Katch-McArdle (จาก % ไขมัน / LBM)</b> → <b>3) Mifflin-St Jeor</b>
-              ${latestInBody ? ` · <span style="color:var(--brand)">ดึงค่าตั้งต้นจาก InBody ล่าสุด (${latestInBody.measuredAt.slice(0, 10)}) ให้แล้ว</span>` : ""}
-            </div>
-            <div class="grid grid-4" style="gap:10px">
-              <div class="field"><label>เพศ</label><select id="tdee-sex"><option value="male">ชาย</option><option value="female">หญิง</option></select></div>
-              <div class="field"><label>อายุ (ปี)</label><input type="number" id="tdee-age" value="${userAge}" /></div>
-              <div class="field"><label>น้ำหนัก (kg)</label><input type="number" step="0.1" id="tdee-wt" value="${latestW}" /></div>
-              <div class="field"><label>ส่วนสูง (cm)</label><input type="number" id="tdee-ht" value="${userHt}" /></div>
-              <div class="field"><label>% ไขมัน — Body Fat % (ถ้ามี)</label><input type="number" step="0.1" min="3" max="65" id="tdee-bf" value="${latestBf}" placeholder="เช่น 22.5 (ใช้สูตร Katch-McArdle)" /></div>
-              <div class="field"><label>% กล้ามเนื้อ — Muscle % (ถ้ามี)</label><input type="number" step="0.1" min="10" max="75" id="tdee-mpct" value="${latestMusclePct}" placeholder="เช่น 44.0 (ดูมวลกล้ามเนื้อ)" /></div>
-              <div class="field"><label>BMR จากเครื่องวัด (kcal, ถ้ามี)</label><input type="number" min="600" max="5000" id="tdee-bmr" value="${latestMeasuredBmr}" placeholder="เช่น 1720 (ใช้ค่านี้ทันที)" /></div>
-              <div class="field"><label>เป้าหมาย</label>
-                <select id="tdee-goal"><option value="fat_loss">ลดไขมัน (-400 kcal)</option><option value="maintenance">คงน้ำหนัก</option><option value="muscle_gain">เพิ่มกล้ามเนื้อ (+250 kcal)</option><option value="recomposition">ลีนสร้างกล้าม (-150 kcal)</option></select>
-              </div>
-              <div class="field" style="grid-column:span 3"><label>ระดับกิจกรรม</label>
-                <select id="tdee-act">
-                  <option value="1.2">นั่งทำงาน ไม่ออกกำลังกาย (1.2)</option>
-                  <option value="1.375">ออกกำลังกายเบา 1–3 วัน/สัปดาห์ (1.375)</option>
-                  <option value="1.55" selected>เวทเทรนนิ่งปานกลาง 3–5 วัน/สัปดาห์ (1.55)</option>
-                  <option value="1.725">ซ้อมหนัก 6–7 วัน/สัปดาห์ (1.725)</option>
-                </select>
-              </div>
-              <div class="field" style="justify-content:flex-end"><button class="btn btn-primary btn-sm" id="calc-tdee-btn">คำนวณและใส่ลงฟอร์ม</button></div>
-            </div>
-            <div id="tdee-result-box" style="margin-top:10px"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-title">ประวัติเป้าหมายโภชนาการ</div>
-            ${state.nutritionGoals.length === 0 ? `<div class="card-sub">ยังไม่ได้ตั้งเป้าหมาย</div>` : `
-              <div class="table-wrap"><table>
-                <thead><tr><th>วันที่มีผล</th><th>เป้าหมาย</th><th class="text-right">ช่วงแคลอรี่</th><th class="text-right">P / C / F (g)</th><th class="text-right">น้ำ (ml)</th></tr></thead>
-                <tbody>${state.nutritionGoals.slice().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom)).map((g) => `
-                  <tr><td><b>${g.effectiveFrom}</b></td><td>${g.goalType}</td><td class="text-right"><b>${formatCalorieTarget(g)} kcal</b></td><td class="text-right">${g.protein} / ${g.carbs} / ${g.fat}</td><td class="text-right">${g.waterMl ?? "—"}</td></tr>
-                `).join("")}</tbody>
-              </table></div>`}
           </div>
         </div>`;
     } else {
@@ -1816,7 +2038,8 @@
           <button class="tab-btn ${activeTab === "foods" ? "active" : ""}" data-ntab="foods">🗂️ Food Database (${foods.length})</button>
           <button class="tab-btn ${activeTab === "favorites" ? "active" : ""}" data-ntab="favorites">⭐ Favorites (${favFoods.length})</button>
           <button class="tab-btn ${activeTab === "recipes" ? "active" : ""}" data-ntab="recipes">🍲 Saved Meals (${state.recipes.length})</button>
-          <button class="tab-btn ${activeTab === "analytics" ? "active" : ""}" data-ntab="analytics">📊 Nutrition Analytics</button>
+          <button class="tab-btn ${activeTab === "goals" ? "active" : ""}" data-ntab="goals">🎯 Goals &amp; TDEE</button>
+          <button class="tab-btn ${activeTab === "analytics" ? "active" : ""}" data-ntab="analytics">📊 Analytics</button>
         </div>
         ${content}
       </div>`;
@@ -2306,9 +2529,9 @@
             <div class="card-title">ตั้งค่าหน่วยวัดและระบบ</div>
             <form id="settings-form" class="grid grid-3" style="gap:10px;margin-top:10px">
               <div class="field"><label>ชื่อผู้ใช้</label><input id="s-name" value="${esc(s.displayName)}" /></div>
-              <div class="field"><label>อายุ (ปี)</label><input type="number" id="s-age" value="${s.age ?? 18}" min="10" max="110" /></div>
-              <div class="field"><label>ส่วนสูง (cm)</label><input type="number" id="s-ht" value="${s.heightCm ?? 175}" placeholder="เช่น 175" /></div>
-              <div class="field"><label>น้ำหนักตั้งต้น (kg)</label><input type="number" step="0.1" id="s-wt" value="${s.defaultWeightKg ?? 83}" placeholder="เช่น 83" /></div>
+              <div class="field"><label>อายุ (ปี)</label><input type="number" id="s-age" value="${s.age ?? ""}" min="10" max="110" placeholder="กรอกอายุ" /></div>
+              <div class="field"><label>ส่วนสูง (cm)</label><input type="number" id="s-ht" value="${s.heightCm ?? ""}" placeholder="เช่น 170" /></div>
+              <div class="field"><label>น้ำหนักตั้งต้น (kg)</label><input type="number" step="0.1" id="s-wt" value="${s.defaultWeightKg ?? ""}" placeholder="เช่น 70" /></div>
               <div class="field"><label>หน่วยน้ำหนัก</label><select id="s-wu"><option value="kg" ${s.weightUnit === "kg" ? "selected" : ""}>กิโลกรัม (kg)</option><option value="lb" ${s.weightUnit === "lb" ? "selected" : ""}>ปอนด์ (lb)</option></select></div>
               <div class="field"><label>หน่วยความยาว</label><select id="s-lu"><option value="cm" ${s.lengthUnit === "cm" ? "selected" : ""}>เซนติเมตร (cm)</option><option value="in" ${s.lengthUnit === "in" ? "selected" : ""}>นิ้ว (in)</option></select></div>
               <div class="field"><label>หน่วยน้ำดื่ม</label><select id="s-water"><option value="ml" ${s.waterUnit === "ml" ? "selected" : ""}>มิลลิลิตร (ml)</option><option value="oz" ${s.waterUnit === "oz" ? "selected" : ""}>ออนซ์ (oz)</option></select></div>
@@ -3168,55 +3391,145 @@
       save(); render(); toast("ลบเมนูที่บันทึกไว้แล้ว");
     }));
 
-    // Nutrition Analytics toggle, TDEE Calculator & Calorie Range Goals
+    // Nutrition Analytics toggle, Body Profile, Universal TDEE Calculator, Apply Recommendation & Manual Goals
     root.querySelectorAll("[data-na-days]").forEach((b) => b.addEventListener("click", () => {
       ui.nutrAnalyticsDays = Number(b.dataset.naDays) || 7;
       render();
     }));
 
-    document.getElementById("calc-tdee-btn")?.addEventListener("click", () => {
-      const pOptNum = (id) => {
+    document.getElementById("sync-profile-body-btn")?.addEventListener("click", () => {
+      const latestInBody = [...(state.inbodyLogs || [])].sort((a, b) => b.measuredAt.localeCompare(a.measuredAt))[0] || null;
+      const latestBody = state.bodyMeasurements.slice().sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+      if (latestInBody) {
+        state.settings.defaultWeightKg = latestInBody.weightKg;
+        state.settings.bodyFatPct = latestInBody.pbfPct ?? state.settings.bodyFatPct;
+        if (latestInBody.smmKg && latestInBody.weightKg) {
+          state.settings.musclePct = Number(((latestInBody.smmKg / latestInBody.weightKg) * 100).toFixed(1));
+        }
+        state.settings.measuredBmr = latestInBody.bmrKcal ?? state.settings.measuredBmr;
+        save(); render(); toast("🔄 ดึงน้ำหนัก / % ไขมัน / BMR ล่าสุดจาก InBody เข้า Body Profile แล้ว");
+      } else if (latestBody) {
+        if (latestBody.weightKg != null) state.settings.defaultWeightKg = latestBody.weightKg;
+        if (latestBody.bodyFatPct != null) state.settings.bodyFatPct = latestBody.bodyFatPct;
+        if (latestBody.muscleMassKg && latestBody.weightKg) {
+          state.settings.musclePct = Number(((latestBody.muscleMassKg / latestBody.weightKg) * 100).toFixed(1));
+        }
+        save(); render(); toast("🔄 ดึงข้อมูลร่างกายล่าสุดเข้า Body Profile แล้ว");
+      }
+    });
+
+    document.getElementById("body-profile-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const pNum = (id) => {
         const v = (document.getElementById(id)?.value || "").trim();
         return v === "" ? null : Number(v);
       };
-      const res = C.calculateTDEE({
-        sex: document.getElementById("tdee-sex").value,
-        age: Number(document.getElementById("tdee-age").value),
-        weightKg: Number(document.getElementById("tdee-wt").value),
-        heightCm: Number(document.getElementById("tdee-ht").value),
-        activityMult: Number(document.getElementById("tdee-act").value),
-        goalType: document.getElementById("tdee-goal").value,
-        bodyFatPct: pOptNum("tdee-bf"),
-        musclePct: pOptNum("tdee-mpct"),
-        measuredBmr: pOptNum("tdee-bmr")
-      });
-      if (!res) return alert("กรุณากรอกน้ำหนักและข้อมูลพื้นฐานให้ครบถ้วน");
-      document.getElementById("g-type").value = document.getElementById("tdee-goal").value;
-      document.getElementById("g-cal-min").value = Math.max(800, res.calories - 50);
-      document.getElementById("g-cal-max").value = res.calories + 50;
-      document.getElementById("g-pro").value = res.protein;
-      document.getElementById("g-carb").value = res.carbs;
-      document.getElementById("g-fat").value = res.fat;
-      document.getElementById("g-water").value = res.waterMl;
-
-      const compParts = [];
-      if (res.lbmKg != null) compParts.push(`มวลไร้ไขมัน (LBM): <b>${res.lbmKg} kg</b>`);
-      if (res.fatMassKg != null) compParts.push(`มวลไขมัน: <b>${res.fatMassKg} kg</b>`);
-      if (res.muscleMassKg != null) compParts.push(`มวลกล้ามเนื้อ (จาก % กล้ามเนื้อ): <b>${res.muscleMassKg} kg</b>`);
-      const compareParts = [];
-      if (res.katchBmr != null) compareParts.push(`Katch-McArdle ${res.katchBmr} kcal`);
-      if (res.mifflinBmr != null) compareParts.push(`Mifflin-St Jeor ${res.mifflinBmr} kcal`);
-
-      document.getElementById("tdee-result-box").innerHTML = `
-        <div class="alert alert-success stack" style="gap:4px">
-          <div><b>วิธีคำนวณ BMR ที่ใช้:</b> ${esc(res.bmrLabel)} → BMR = <b>${res.bmr} kcal</b> · TDEE = <b>${res.tdee} kcal</b></div>
-          ${compParts.length ? `<div style="font-size:12px">${compParts.join(" · ")}</div>` : ""}
-          <div style="font-size:12px">
-            ช่วงแคลอรี่แนะนำ: <b>${Math.max(800, res.calories - 50)}–${res.calories + 50} kcal</b> · โปรตีน <b>${res.protein}g</b> (${esc(res.proteinBasis)}) · คาร์บ ${res.carbs}g · ไขมัน ${res.fat}g
-          </div>
-          ${compareParts.length ? `<div style="font-size:11.5px;opacity:0.85">เปรียบเทียบสูตรอ้างอิง: ${compareParts.join(" / ")} · ใส่ค่าลงฟอร์มเป้าหมายด้านบนแล้ว กด <b>บันทึกเป้าหมาย</b> หากต้องการใช้งาน</div>` : ""}
-        </div>`;
+      state.settings.sex = document.getElementById("bp-sex").value || null;
+      state.settings.age = pNum("bp-age");
+      state.settings.heightCm = pNum("bp-ht");
+      state.settings.defaultWeightKg = pNum("bp-wt");
+      state.settings.activityLevel = document.getElementById("bp-act").value || null;
+      state.settings.primaryGoal = document.getElementById("bp-goal").value || null;
+      state.settings.experienceLevel = document.getElementById("bp-exp").value || null;
+      state.settings.bodyFatPct = pNum("bp-bf");
+      state.settings.musclePct = pNum("bp-mpct");
+      state.settings.measuredBmr = pNum("bp-bmr");
+      if (state.settings.primaryGoal && C.GOAL_PRESETS[state.settings.primaryGoal]) {
+        ui.calcGoalType = state.settings.primaryGoal;
+        ui.calcIntensity = C.GOAL_PRESETS[state.settings.primaryGoal].defaultIntensity;
+      }
+      save(); render(); toast("💾 บันทึก Body Profile เรียบร้อยแล้ว (Active Goal เดิมไม่ถูกเปลี่ยนแปลง)");
     });
+
+    document.getElementById("calc-bmr-formula")?.addEventListener("change", (e) => {
+      ui.calcBmrFormula = e.target.value;
+      render();
+    });
+    document.getElementById("calc-goal-type")?.addEventListener("change", (e) => {
+      ui.calcGoalType = e.target.value;
+      ui.calcIntensity = C.GOAL_PRESETS[e.target.value]?.defaultIntensity || "moderate";
+      ui.calcCustomPct = "";
+      render();
+    });
+    document.getElementById("calc-intensity")?.addEventListener("change", (e) => {
+      ui.calcIntensity = e.target.value;
+      ui.calcCustomPct = "";
+      render();
+    });
+    document.getElementById("calc-custom-pct")?.addEventListener("change", (e) => {
+      ui.calcCustomPct = e.target.value.trim();
+      render();
+    });
+
+    document.getElementById("apply-recommendation-btn")?.addEventListener("click", () => {
+      const s = state.settings;
+      const goalKey = ui.calcGoalType && C.GOAL_PRESETS[ui.calcGoalType] ? ui.calcGoalType : (s.primaryGoal || "fat_loss");
+      const rec = C.calculateTDEE({
+        sex: s.sex,
+        age: s.age,
+        heightCm: s.heightCm,
+        weightKg: s.defaultWeightKg,
+        activityLevel: s.activityLevel,
+        goalType: goalKey,
+        intensity: ui.calcIntensity,
+        customAdjustmentPct: ui.calcCustomPct === "" ? null : Number(ui.calcCustomPct),
+        bodyFatPct: s.bodyFatPct,
+        musclePct: s.musclePct,
+        measuredBmr: s.measuredBmr,
+        bmrFormula: ui.calcBmrFormula || "auto",
+        experienceLevel: s.experienceLevel
+      });
+      if (!rec.ok) return alert("ข้อมูล Body Profile ยังไม่ครบสำหรับคำนวณ");
+
+      const eff = ui.selectedDate || C.todayStr();
+      const current = activeNutritionGoalFor(eff);
+      const confirmMsg = `ยืนยันการนำคำแนะนำไปใช้เป็น Active Nutrition Goal?\n\n` +
+        `• มีผลตั้งแต่วันที่: ${eff}\n` +
+        `• เป้าหมาย: ${C.GOAL_PRESETS[rec.goalType].label} (${rec.adjustmentPct > 0 ? `+${rec.adjustmentPct}%` : `${rec.adjustmentPct}%`})\n` +
+        `• แคลอรี่ใหม่: ${rec.calories} kcal (ช่วง ${rec.caloriesMin}–${rec.caloriesMax} kcal)\n` +
+        `• มาโครใหม่: โปรตีน ${rec.protein}g / คาร์บ ${rec.carbs}g / ไขมัน ${rec.fat}g / ใยอาหาร ${rec.fiber}g\n` +
+        (current ? `\n(เป้าปัจจุบัน: ${formatCalorieTarget(current)} kcal [${current.source}] — ประวัติเดิมและ Food Logs เก่าจะไม่ถูกแก้ไข)` : "");
+      if (!confirm(confirmMsg)) return;
+
+      const nowIso = new Date().toISOString();
+      const newGoal = {
+        id: uid("ng"),
+        effectiveFrom: eff,
+        goalType: rec.goalType,
+        source: "recommended",
+        calories: rec.calories,
+        caloriesMin: rec.caloriesMin,
+        caloriesMax: rec.caloriesMax,
+        protein: rec.protein,
+        carbs: rec.carbs,
+        fat: rec.fat,
+        fiber: rec.fiber,
+        sodium: current?.sodium ?? 2300,
+        waterMl: rec.waterMl,
+        adjustmentPct: rec.adjustmentPct,
+        bmrSnapshot: rec.bmr,
+        tdeeSnapshot: rec.tdee,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+      state.nutritionGoals = state.nutritionGoals.filter((x) => x.effectiveFrom !== eff);
+      state.nutritionGoals.push(newGoal);
+      if (!Array.isArray(state.goalHistory)) state.goalHistory = [];
+      state.goalHistory.push({ ...newGoal });
+      save(); render(); toast(`✅ ใช้คำแนะนำ ${rec.caloriesMin}–${rec.caloriesMax} kcal (P ${rec.protein}g) เป็นเป้าหมายจริงแล้ว`);
+    });
+
+    root.querySelectorAll("[data-macro-ratio]").forEach((b) => b.addEventListener("click", () => {
+      const [pPct, cPct, fPct] = b.dataset.macroRatio.split(":").map(Number);
+      const minC = Number(document.getElementById("g-cal-min")?.value || 0);
+      const maxC = Number(document.getElementById("g-cal-max")?.value || minC);
+      const cal = Math.round((minC + maxC) / 2);
+      if (!cal || cal < 800) return alert("กรุณากรอกแคลอรี่ Min/Max ก่อนจัดสัดส่วนมาโคร");
+      document.getElementById("g-pro").value = Math.round((cal * (pPct / 100)) / 4);
+      document.getElementById("g-carb").value = Math.round((cal * (cPct / 100)) / 4);
+      document.getElementById("g-fat").value = Math.round((cal * (fPct / 100)) / 9);
+      toast(`ปรับสัดส่วน ${pPct}P / ${cPct}C / ${fPct}F ลงในฟอร์มแล้ว กดบันทึกเพื่อยืนยัน`, false);
+    }));
 
     document.getElementById("save-goal-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -3224,22 +3537,40 @@
       const calMin = Number(document.getElementById("g-cal-min").value);
       const calMax = Number(document.getElementById("g-cal-max").value);
       if (calMax < calMin) return alert("แคลอรี่สูงสุด (Max) ต้องมากกว่าหรือเท่ากับแคลอรี่ต่ำสุด (Min)");
+      const calories = Math.round((calMin + calMax) / 2);
+      const protein = Number(document.getElementById("g-pro").value);
+      const carbs = Number(document.getElementById("g-carb").value);
+      const fat = Number(document.getElementById("g-fat").value);
+      const mCheck = C.verifyMacroCalories(protein, carbs, fat, calories);
+      if (!mCheck.consistent) {
+        if (!confirm(`⚠️ แคลอรี่รวมจากมาโคร (${mCheck.macroCalories} kcal) ต่างจากแคลอรี่เป้าหมาย (${calories} kcal) อยู่ ${Math.abs(mCheck.diff)} kcal — ต้องการบันทึกต่อหรือไม่?`)) {
+          return;
+        }
+      }
+      const nowIso = new Date().toISOString();
+      const existingSameDate = state.nutritionGoals.find((x) => x.effectiveFrom === eff);
       const g = {
+        id: existingSameDate?.id || uid("ng"),
         effectiveFrom: eff,
         goalType: document.getElementById("g-type").value,
-        calories: Math.round((calMin + calMax) / 2),
+        source: "manual",
+        calories,
         caloriesMin: calMin,
         caloriesMax: calMax,
-        protein: Number(document.getElementById("g-pro").value),
-        carbs: Number(document.getElementById("g-carb").value),
-        fat: Number(document.getElementById("g-fat").value),
+        protein,
+        carbs,
+        fat,
         fiber: document.getElementById("g-fib").value ? Number(document.getElementById("g-fib").value) : null,
         sodium: document.getElementById("g-sod").value ? Number(document.getElementById("g-sod").value) : null,
-        waterMl: document.getElementById("g-water").value ? Number(document.getElementById("g-water").value) : null
+        waterMl: document.getElementById("g-water").value ? Number(document.getElementById("g-water").value) : null,
+        createdAt: existingSameDate?.createdAt || nowIso,
+        updatedAt: nowIso
       };
       state.nutritionGoals = state.nutritionGoals.filter((x) => x.effectiveFrom !== eff);
       state.nutritionGoals.push(g);
-      save(); render(); toast(`🎯 บันทึกเป้าหมาย ${formatCalorieTarget(g)} kcal / โปรตีน ${g.protein}g แล้ว`);
+      if (!Array.isArray(state.goalHistory)) state.goalHistory = [];
+      state.goalHistory.push({ ...g });
+      save(); render(); toast(`🎯 บันทึก Manual Goal (${formatCalorieTarget(g)} kcal · P ${g.protein}g) เรียบร้อยแล้ว`);
     });
 
     // Body Progress & InBody Analytics
@@ -3356,9 +3687,9 @@
     document.getElementById("settings-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
       state.settings.displayName = document.getElementById("s-name").value.trim() || "Athlete";
-      state.settings.age = document.getElementById("s-age")?.value ? Number(document.getElementById("s-age").value) : 18;
+      state.settings.age = document.getElementById("s-age")?.value ? Number(document.getElementById("s-age").value) : null;
       state.settings.heightCm = document.getElementById("s-ht").value ? Number(document.getElementById("s-ht").value) : null;
-      state.settings.defaultWeightKg = document.getElementById("s-wt")?.value ? Number(document.getElementById("s-wt").value) : 83;
+      state.settings.defaultWeightKg = document.getElementById("s-wt")?.value ? Number(document.getElementById("s-wt").value) : null;
       state.settings.weightUnit = document.getElementById("s-wu").value;
       state.settings.lengthUnit = document.getElementById("s-lu").value;
       state.settings.waterUnit = document.getElementById("s-water").value;

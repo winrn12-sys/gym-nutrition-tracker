@@ -354,84 +354,430 @@ window.CALC = (() => {
     return recs;
   }
 
-  // ---- TDEE & BARBELL PLATE CALCULATORS ----
-  function calculateTDEE({ sex, weightKg, heightCm, age, activityMult, goalType, bodyFatPct = null, musclePct = null, measuredBmr = null }) {
-    if (!weightKg || weightKg <= 0) return null;
+  // ---- UNIVERSAL TDEE, PERSONALIZED MACROS & ADAPTIVE MAINTENANCE ENGINE ----
+  const ACTIVITY_LEVELS = [
+    { id: "sedentary", mult: 1.2, label: "Sedentary (1.20)", desc: "นั่งทำงาน/เรียน แทบไม่ได้ออกกำลังกาย (< 4,000 ก้าว/วัน)" },
+    { id: "lightly_active", mult: 1.375, label: "Lightly Active (1.375)", desc: "ออกกำลังกายเบา 1–3 วัน/สัปดาห์ หรือเดินในชีวิตประจำวันพอประมาณ" },
+    { id: "moderately_active", mult: 1.55, label: "Moderately Active (1.55)", desc: "เวทเทรนนิ่งหรือออกกำลังกายปานกลาง 3–5 วัน/สัปดาห์" },
+    { id: "very_active", mult: 1.725, label: "Very Active (1.725)", desc: "ซ้อมหนัก 6–7 วัน/สัปดาห์ หรืองานที่ใช้แรงกายสูง" },
+    { id: "extra_active", mult: 1.9, label: "Extra Active (1.90)", desc: "ซ้อมหนักมากวันละ 2 รอบ / นักกีฬา / งานใช้แรงหนักตลอดวัน" }
+  ];
 
-    const validHeight = heightCm && heightCm > 0;
-    const validAge = age && age > 0;
-    const mifflinBmr = validHeight && validAge
-      ? 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === "female" ? -161 : 5)
-      : null;
+  const GOAL_PRESETS = {
+    fat_loss: {
+      label: "ลดไขมัน (Fat Loss)",
+      description: "ลดไขมันโดยรักษามวลกล้ามเนื้อ",
+      defaultIntensity: "moderate",
+      intensities: {
+        mild: { label: "Mild Deficit (-10%)", adjustmentPct: -10 },
+        moderate: { label: "Moderate Deficit (-15%)", adjustmentPct: -15 },
+        aggressive: { label: "Aggressive Deficit (-20%)", adjustmentPct: -20 }
+      }
+    },
+    recomposition: {
+      label: "ลีนสร้างกล้าม (Body Recomposition)",
+      description: "ลดไขมันควบคู่กับการพัฒนามวลกล้ามเนื้อ",
+      defaultIntensity: "mild",
+      intensities: {
+        mild: { label: "Mild Deficit (-5%)", adjustmentPct: -5 },
+        moderate: { label: "Moderate Deficit (-10%)", adjustmentPct: -10 },
+        maintenance: { label: "Maintenance (0%)", adjustmentPct: 0 }
+      }
+    },
+    maintenance: {
+      label: "คงน้ำหนัก (Maintenance)",
+      description: "รักษาน้ำหนักและองค์ประกอบร่างกาย",
+      defaultIntensity: "standard",
+      intensities: {
+        standard: { label: "Maintenance (0% / TDEE)", adjustmentPct: 0 }
+      }
+    },
+    muscle_gain: {
+      label: "เพิ่มกล้ามเนื้อ (Lean Muscle Gain)",
+      description: "เพิ่มมวลกล้ามเนื้อโดยควบคุมการเพิ่มไขมัน",
+      defaultIntensity: "mild",
+      intensities: {
+        mild: { label: "Mild Surplus (+5%)", adjustmentPct: 5 },
+        moderate: { label: "Moderate Surplus (+10%)", adjustmentPct: 10 }
+      }
+    }
+  };
+
+  function verifyMacroCalories(protein, carbs, fat, calorieTarget) {
+    const p = Number(protein) || 0;
+    const c = Number(carbs) || 0;
+    const f = Number(fat) || 0;
+    const macroCalories = Math.round(p * 4 + c * 4 + f * 9);
+    const diff = calorieTarget ? macroCalories - Math.round(calorieTarget) : 0;
+    return {
+      macroCalories,
+      diff,
+      consistent: Math.abs(diff) <= 35,
+      proteinPct: macroCalories > 0 ? Math.round(((p * 4) / macroCalories) * 100) : 0,
+      carbsPct: macroCalories > 0 ? Math.round(((c * 4) / macroCalories) * 100) : 0,
+      fatPct: macroCalories > 0 ? Math.round(((f * 9) / macroCalories) * 100) : 0
+    };
+  }
+
+  function calculateTDEE(input = {}) {
+    const {
+      sex = null,
+      weightKg = null,
+      heightCm = null,
+      age = null,
+      activityLevel = null,
+      activityMult = null,
+      goalType = null,
+      intensity = null,
+      customAdjustmentPct = null,
+      bodyFatPct = null,
+      musclePct = null,
+      measuredBmr = null,
+      bmrFormula = "auto",
+      experienceLevel = null
+    } = input || {};
+
+    const missingFields = [];
+    const warnings = [];
+
+    const wt = weightKg !== null && weightKg !== "" && Number.isFinite(Number(weightKg)) ? Number(weightKg) : null;
+    const ht = heightCm !== null && heightCm !== "" && Number.isFinite(Number(heightCm)) ? Number(heightCm) : null;
+    const ageNum = age !== null && age !== "" && Number.isFinite(Number(age)) ? Number(age) : null;
+    const validSex = sex === "male" || sex === "female" ? sex : null;
+
+    if (wt === null || wt < 20 || wt > 400) missingFields.push("weightKg");
+
+    const actObj = activityLevel ? ACTIVITY_LEVELS.find((a) => a.id === activityLevel) : null;
+    const mult = activityMult !== null && activityMult !== "" && Number.isFinite(Number(activityMult))
+      ? Number(activityMult)
+      : actObj?.mult ?? null;
+    if (mult === null || mult < 1.1 || mult > 2.4) missingFields.push("activityLevel");
+
+    const goalKey = goalType && GOAL_PRESETS[goalType] ? goalType : null;
+    if (!goalKey) missingFields.push("goalType");
 
     const hasBf = bodyFatPct !== null && bodyFatPct !== "" && Number.isFinite(Number(bodyFatPct)) && Number(bodyFatPct) >= 3 && Number(bodyFatPct) <= 65;
     const bfNum = hasBf ? Number(bodyFatPct) : null;
-    const fatMassKg = bfNum !== null ? weightKg * (bfNum / 100) : null;
-    const lbmKg = fatMassKg !== null ? weightKg - fatMassKg : null;
-    // Katch-McArdle BMR from Lean Body Mass (FFM)
+    const fatMassKg = wt !== null && bfNum !== null ? wt * (bfNum / 100) : null;
+    const lbmKg = wt !== null && fatMassKg !== null ? wt - fatMassKg : null;
     const katchBmr = lbmKg !== null && lbmKg > 0 ? 370 + 21.6 * lbmKg : null;
 
     const hasMuscle = musclePct !== null && musclePct !== "" && Number.isFinite(Number(musclePct)) && Number(musclePct) >= 10 && Number(musclePct) <= 75;
-    const muscleMassKg = hasMuscle ? weightKg * (Number(musclePct) / 100) : null;
+    const muscleMassKg = wt !== null && hasMuscle ? wt * (Number(musclePct) / 100) : null;
 
     const hasMeasuredBmr = measuredBmr !== null && measuredBmr !== "" && Number.isFinite(Number(measuredBmr)) && Number(measuredBmr) >= 600 && Number(measuredBmr) <= 5000;
     const measuredBmrNum = hasMeasuredBmr ? Number(measuredBmr) : null;
 
-    let bmr = null;
-    let bmrMethod = "mifflin_st_jeor";
-    let bmrLabel = "Mifflin-St Jeor (จากน้ำหนัก/ส่วนสูง/อายุ)";
+    const mifflinReady = wt !== null && ht !== null && ht > 50 && ht < 300 && ageNum !== null && ageNum >= 10 && ageNum <= 110 && validSex !== null;
+    const mifflinBmr = mifflinReady
+      ? 10 * wt + 6.25 * ht - 5 * ageNum + (validSex === "female" ? -161 : 5)
+      : null;
 
-    if (measuredBmrNum !== null) {
-      bmr = measuredBmrNum;
-      bmrMethod = "measured";
-      bmrLabel = "BMR จากเครื่องวัดโดยตรง (Measured / InBody)";
-    } else if (katchBmr !== null) {
-      bmr = katchBmr;
-      bmrMethod = "katch_mcardle";
-      bmrLabel = "Katch-McArdle (จาก % ไขมัน / มวลไร้ไขมัน LBM)";
-    } else if (mifflinBmr !== null) {
-      bmr = mifflinBmr;
+    let bmr = null;
+    let bmrMethod = null;
+    let bmrLabel = "";
+    let bmrFormulaDetails = "";
+
+    if (bmrFormula === "measured") {
+      if (measuredBmrNum !== null) {
+        bmr = measuredBmrNum;
+        bmrMethod = "measured";
+        bmrLabel = "Measured BMR (จากเครื่องวัดโดยตรง)";
+        bmrFormulaDetails = `ใช้ค่า BMR ที่วัดได้จริงจากเครื่อง (${Math.round(measuredBmrNum)} kcal/วัน)`;
+      } else {
+        missingFields.push("measuredBmr");
+      }
+    } else if (bmrFormula === "katch_mcardle") {
+      if (katchBmr !== null) {
+        bmr = katchBmr;
+        bmrMethod = "katch_mcardle";
+        bmrLabel = "Katch-McArdle (จาก LBM / % ไขมัน)";
+        bmrFormulaDetails = `370 + (21.6 × LBM ${lbmKg.toFixed(1)} kg)`;
+      } else {
+        missingFields.push("bodyFatPct");
+      }
+    } else if (bmrFormula === "mifflin_st_jeor") {
+      if (mifflinBmr !== null) {
+        bmr = mifflinBmr;
+        bmrMethod = "mifflin_st_jeor";
+        bmrLabel = "Mifflin-St Jeor";
+        bmrFormulaDetails = `10×${wt} + 6.25×${ht} - 5×${ageNum} ${validSex === "female" ? "- 161" : "+ 5"}`;
+      } else {
+        if (!validSex) missingFields.push("sex");
+        if (ageNum === null || ageNum < 10 || ageNum > 110) missingFields.push("age");
+        if (ht === null || ht <= 50 || ht >= 300) missingFields.push("heightCm");
+      }
     } else {
-      return null;
+      // Auto priority: Measured BMR > Katch-McArdle (if BF% provided) > Mifflin-St Jeor
+      if (measuredBmrNum !== null) {
+        bmr = measuredBmrNum;
+        bmrMethod = "measured";
+        bmrLabel = "Measured BMR (จากเครื่องวัดโดยตรง)";
+        bmrFormulaDetails = `ใช้ค่า BMR ที่วัดได้จริงจากเครื่อง (${Math.round(measuredBmrNum)} kcal/วัน)`;
+      } else if (katchBmr !== null) {
+        bmr = katchBmr;
+        bmrMethod = "katch_mcardle";
+        bmrLabel = "Katch-McArdle (จาก LBM / % ไขมัน)";
+        bmrFormulaDetails = `370 + (21.6 × LBM ${lbmKg.toFixed(1)} kg)`;
+      } else if (mifflinBmr !== null) {
+        bmr = mifflinBmr;
+        bmrMethod = "mifflin_st_jeor";
+        bmrLabel = "Mifflin-St Jeor";
+        bmrFormulaDetails = `10×${wt} + 6.25×${ht} - 5×${ageNum} ${validSex === "female" ? "- 161" : "+ 5"}`;
+      } else {
+        if (!validSex) missingFields.push("sex");
+        if (ageNum === null || ageNum < 10 || ageNum > 110) missingFields.push("age");
+        if (ht === null || ht <= 50 || ht >= 300) missingFields.push("heightCm");
+      }
     }
 
-    const tdee = bmr * (activityMult || 1.55);
-    let calories = tdee;
-    if (goalType === "fat_loss") calories = Math.max(1200, tdee - 400);
-    else if (goalType === "muscle_gain") calories = tdee + 250;
-    else if (goalType === "recomposition") calories = tdee - 150;
+    if (missingFields.length > 0 || bmr === null) {
+      return {
+        ok: false,
+        missingFields: Array.from(new Set(missingFields)),
+        warnings: ["ข้อมูลสำคัญยังไม่ครบ — กรุณากรอกข้อมูลร่างกาย กิจกรรม และเป้าหมายให้ครบก่อนคำนวณ (ระบบไม่เดาค่าแทนคุณ)"]
+      };
+    }
 
-    // Protein: when LBM is known via Body Fat %, anchor to LBM (more accurate for higher BF%); else total weight
+    // Youth & safety context checks
+    const isYouth = ageNum !== null && ageNum < 19;
+    if (isYouth) {
+      warnings.push("ผู้ใช้อยู่ในวัยเจริญเติบโต (อายุต่ำกว่า 19 ปี): ควรหลีกเลี่ยงการลดแคลอรี่แบบหักโหม และเน้นโภชนาการครบถ้วนควบคู่การฝึกอย่างเหมาะสม");
+    }
+
+    const rawTdee = bmr * mult;
+    const goalCfg = GOAL_PRESETS[goalKey];
+    const resolvedIntensity = intensity && goalCfg.intensities[intensity] ? intensity : goalCfg.defaultIntensity;
+    const presetObj = goalCfg.intensities[resolvedIntensity];
+    const hasCustomPct = customAdjustmentPct !== null && customAdjustmentPct !== "" && Number.isFinite(Number(customAdjustmentPct));
+    const adjustmentPct = hasCustomPct ? Number(customAdjustmentPct) : presetObj.adjustmentPct;
+
+    if (adjustmentPct < -20) {
+      warnings.push(`Deficit ${Math.abs(adjustmentPct)}% ค่อนข้างสูง อาจเสี่ยงต่อการสูญเสียมวลกล้ามเนื้อ ความล้า และไม่ยั่งยืน แนะนำช่วง 10–20%`);
+    }
+    if (isYouth && adjustmentPct < -15) {
+      warnings.push("สำหรับวัยเจริญเติบโต ไม่แนะนำให้ลดพลังงานเกิน 15% ของ TDEE");
+    }
+    if (adjustmentPct > 15) {
+      warnings.push(`Surplus +${adjustmentPct}% ค่อนข้างสูง อาจทำให้สะสมไขมันส่วนเกินเร็วกว่ากล้ามเนื้อ แนะนำ +5% ถึง +10%`);
+    }
+
+    const rawTargetCalories = rawTdee * (1 + adjustmentPct / 100);
+    const safetyFloor = validSex === "female" ? 1200 : 1500;
+    let clampedCalories = rawTargetCalories;
+    if (clampedCalories < safetyFloor) {
+      warnings.push(`พลังงานที่คำนวณได้ (${Math.round(rawTargetCalories)} kcal) ต่ำกว่าเกณฑ์ปลอดภัยขั้นต่ำ จึงปรับขึ้นเป็น ${safetyFloor} kcal เพื่อป้องกัน Extreme Calorie Restriction`);
+      clampedCalories = safetyFloor;
+    }
+
+    // Round to practical 10 kcal increment
+    const calories = Math.round(clampedCalories / 10) * 10;
+    const caloriesMin = Math.max(safetyFloor, calories - 50);
+    const caloriesMax = calories + 50;
+
+    // Personalized macronutrients (never hardcoded to a fixed value like 160g)
     let protein;
     let proteinBasis;
     if (lbmKg !== null && lbmKg > 0) {
-      const factor = goalType === "fat_loss" ? 2.3 : 2.1;
-      protein = Math.round(lbmKg * factor);
-      proteinBasis = `${factor} g/kg LBM (${lbmKg.toFixed(1)} kg)`;
+      const pFactor = goalKey === "fat_loss" || goalKey === "recomposition" ? 2.2 : goalKey === "muscle_gain" ? 2.0 : 1.9;
+      protein = Math.round(lbmKg * pFactor);
+      proteinBasis = `${pFactor} g/kg LBM (${lbmKg.toFixed(1)} kg)`;
     } else {
-      const factor = goalType === "fat_loss" ? 2.0 : 1.8;
-      protein = Math.round(weightKg * factor);
-      proteinBasis = `${factor} g/kg น้ำหนักตัว (${weightKg.toFixed(1)} kg)`;
+      const pFactor = goalKey === "fat_loss" ? 2.0 : goalKey === "recomposition" ? 1.9 : goalKey === "muscle_gain" ? 1.8 : 1.6;
+      protein = Math.round(wt * pFactor);
+      proteinBasis = `${pFactor} g/kg น้ำหนักตัว (${wt.toFixed(1)} kg)`;
+    }
+    // Cap protein at 40% of total calories to keep balanced fat/carb allocation
+    const maxProteinG = Math.floor((calories * 0.4) / 4);
+    if (protein > maxProteinG) {
+      protein = maxProteinG;
+      proteinBasis += " (จำกัดไม่เกิน 40% ของพลังงานรวม)";
     }
 
-    const fat = Math.round((calories * 0.25) / 9);
-    const carbs = Math.max(50, Math.round((calories - protein * 4 - fat * 9) / 4));
+    // Fat: 25% of calories, ensuring physiological minimum >= 0.6 g/kg (capped at 35% of calories)
+    const targetFatG = Math.round((calories * 0.25) / 9);
+    const minFatG = Math.round(wt * 0.6);
+    const maxFatG = Math.floor((calories * 0.35) / 9);
+    const fat = Math.min(maxFatG, Math.max(targetFatG, minFatG));
+
+    // Carbs: remaining calories / 4 so P*4 + C*4 + F*9 aligns tightly with Calorie Target
+    const remainingForCarbs = Math.max(0, calories - protein * 4 - fat * 9);
+    const carbs = Math.round(remainingForCarbs / 4);
+
+    // Fiber: ~14g per 1,000 kcal (clamped 20-45g)
+    const fiber = Math.min(45, Math.max(20, Math.round((calories / 1000) * 14)));
+    const waterMl = Math.round((wt * 35) / 100) * 100;
+
+    const macroCheck = verifyMacroCalories(protein, carbs, fat, calories);
+    const rationale = `${goalCfg.label}: ใช้ ${bmrLabel} (${Math.round(bmr)} kcal) × Activity Factor ${mult} = TDEE ~${Math.round(rawTdee)} kcal แล้วปรับ ${adjustmentPct > 0 ? `+${adjustmentPct}%` : `${adjustmentPct}%`}${experienceLevel ? ` · ระดับประสบการณ์: ${experienceLevel}` : ""}`;
+
     return {
+      ok: true,
+      missingFields: [],
+      warnings,
       bmr: Math.round(bmr),
       bmrMethod,
       bmrLabel,
+      bmrFormulaDetails,
       mifflinBmr: mifflinBmr !== null ? Math.round(mifflinBmr) : null,
       katchBmr: katchBmr !== null ? Math.round(katchBmr) : null,
       lbmKg: lbmKg !== null ? Number(lbmKg.toFixed(1)) : null,
       fatMassKg: fatMassKg !== null ? Number(fatMassKg.toFixed(1)) : null,
       muscleMassKg: muscleMassKg !== null ? Number(muscleMassKg.toFixed(1)) : null,
-      proteinBasis,
-      tdee: Math.round(tdee),
-      calories: Math.round(calories),
+      activityLevel: actObj?.id || activityLevel || "custom",
+      activityMult: mult,
+      goalType: goalKey,
+      intensity: hasCustomPct ? "custom" : resolvedIntensity,
+      adjustmentPct,
+      tdee: Math.round(rawTdee),
+      calories,
+      caloriesMin,
+      caloriesMax,
       protein,
       carbs,
       fat,
-      waterMl: Math.round(weightKg * 35)
+      fiber,
+      waterMl,
+      proteinBasis,
+      macroCheck,
+      rationale
+    };
+  }
+
+  function resolveActiveNutritionGoal(goals, dateStr, systemRec = null) {
+    const eligible = (goals || [])
+      .filter((g) => g && g.effectiveFrom <= dateStr)
+      .sort((a, b) => {
+        const dCmp = b.effectiveFrom.localeCompare(a.effectiveFrom);
+        if (dCmp !== 0) return dCmp;
+        return (b.updatedAt || b.createdAt || "").localeCompare(a.updatedAt || a.createdAt || "");
+      });
+
+    if (eligible.length > 0) {
+      const top = eligible[0];
+      const source = top.source || "manual";
+      return { ...top, source };
+    }
+    if (systemRec && systemRec.ok) {
+      return {
+        effectiveFrom: dateStr,
+        goalType: systemRec.goalType,
+        source: "system_default",
+        calories: systemRec.calories,
+        caloriesMin: systemRec.caloriesMin,
+        caloriesMax: systemRec.caloriesMax,
+        protein: systemRec.protein,
+        carbs: systemRec.carbs,
+        fat: systemRec.fat,
+        fiber: systemRec.fiber,
+        sodium: 2300,
+        waterMl: systemRec.waterMl
+      };
+    }
+    return null;
+  }
+
+  function estimateAdaptiveTDEE({ today, foodLogs = [], mealNotes = {}, bodyMeasurements = [], inbodyLogs = [], activeGoal = null, weekStartDay = 1, weeks = 4 }) {
+    const lookbackDays = weeks * 7;
+    const startDate = addDays(today, -(lookbackDays - 1));
+
+    // Combine weigh-ins from bodyMeasurements & inbodyLogs
+    const weightMap = new Map();
+    for (const m of bodyMeasurements || []) {
+      if (m && m.date >= startDate && m.date <= today && m.weightKg != null) {
+        weightMap.set(m.date, Number(m.weightKg));
+      }
+    }
+    for (const ib of inbodyLogs || []) {
+      const d = ib?.measuredAt?.slice(0, 10);
+      if (d && d >= startDate && d <= today && ib.weightKg != null && !weightMap.has(d)) {
+        weightMap.set(d, Number(ib.weightKg));
+      }
+    }
+    const weightEntries = Array.from(weightMap.entries())
+      .map(([date, weightKg]) => ({ date, weightKg }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const wAvgs = weeklyWeightAvgs(weightEntries, weekStartDay);
+    const analytics = computeWeeklyNutritionAnalytics({
+      today,
+      foodLogs,
+      mealNotes,
+      bodyMeasurements: weightEntries,
+      activeGoal,
+      days: lookbackDays
+    });
+
+    const loggingConsistencyPct = (analytics.loggedDaysCount / lookbackDays) * 100;
+    const weeklyWeightChangeKg = weeklyWeightRate(wAvgs);
+    const spanWeeks = wAvgs.length >= 2 ? diffDays(wAvgs[0].weekStart, wAvgs[wAvgs.length - 1].weekStart) / 7 : 0;
+
+    const currentTarget = activeGoal ? activeGoal.calories : null;
+
+    if (wAvgs.length < 2 || spanWeeks < 2 || analytics.loggedDaysCount < 7 || analytics.avgCalories === null) {
+      return {
+        sufficient: false,
+        confidence: "insufficient_data",
+        confidenceLabel: "ข้อมูลยังไม่เพียงพอ",
+        estimatedMaintenance: null,
+        currentCalorieTarget: currentTarget,
+        actualAvgIntake: analytics.avgCalories !== null ? Math.round(analytics.avgCalories) : null,
+        weeklyWeightChangeKg: weeklyWeightChangeKg !== null ? Number(weeklyWeightChangeKg.toFixed(2)) : null,
+        weeksAnalyzed: Number(spanWeeks.toFixed(1)),
+        loggedDaysCount: analytics.loggedDaysCount,
+        lookbackDays,
+        loggingConsistencyPct: Math.round(loggingConsistencyPct),
+        weightSamples: weightEntries.length,
+        explanation: "ต้องมีข้อมูลน้ำหนักเฉลี่ยอย่างน้อย 2 สัปดาห์ และบันทึกอาหารอย่างน้อย 7 วัน (ไม่ปรับจากน้ำหนักวันเดียวเพื่อกันความผันผวนของน้ำในร่างกาย)",
+        suggestion: null
+      };
+    }
+
+    // 1 kg body weight trend ≈ 7,700 kcal => 1,100 kcal/day per 1 kg/week
+    const dailyImbalance = weeklyWeightChangeKg * (7700 / 7);
+    const estMaintRaw = analytics.avgCalories - dailyImbalance;
+    const estimatedMaintenance = Math.round(estMaintRaw / 10) * 10;
+
+    const avgWeighInsPerWeek = weightEntries.length / Math.max(1, spanWeeks);
+    let confidence = "low";
+    let confidenceLabel = "ต่ำ (Low)";
+    if (spanWeeks >= 3 && loggingConsistencyPct >= 80 && avgWeighInsPerWeek >= 3) {
+      confidence = "high";
+      confidenceLabel = "สูง (High)";
+    } else if (spanWeeks >= 2 && loggingConsistencyPct >= 60 && avgWeighInsPerWeek >= 2) {
+      confidence = "medium";
+      confidenceLabel = "ปานกลาง (Medium)";
+    }
+
+    let suggestion = null;
+    if (activeGoal && confidence !== "low" && estimatedMaintenance >= 1000 && estimatedMaintenance <= 5500) {
+      const diff = estimatedMaintenance - activeGoal.calories;
+      if (activeGoal.goalType === "fat_loss" && weeklyWeightChangeKg > -0.1) {
+        const nextCal = Math.max(1200, Math.round((estimatedMaintenance * 0.85) / 10) * 10);
+        suggestion = `น้ำหนักเฉลี่ยรายสัปดาห์ค่อนข้างนิ่ง (${weeklyWeightChangeKg >= 0 ? "+" : ""}${weeklyWeightChangeKg.toFixed(2)} kg/สัปดาห์) ขณะที่ทานจริงเฉลี่ย ~${Math.round(analytics.avgCalories)} kcal/วัน หากยืนยันว่าบันทึกครบอาจพิจารณาลดเป้าเป็น ~${nextCal} kcal/วัน (ไม่ปรับอัตโนมัติ)`;
+      } else if (activeGoal.goalType === "maintenance" && Math.abs(diff) >= 150) {
+        suggestion = `ค่า Maintenance จากข้อมูลจริง (~${estimatedMaintenance} kcal) ต่างจากเป้าปัจจุบัน ${Math.abs(Math.round(diff))} kcal สามารถพิจารณาปรับเป้าเองได้`;
+      } else if (activeGoal.goalType === "muscle_gain" && weeklyWeightChangeKg < 0.05) {
+        const nextCal = Math.round((estimatedMaintenance * 1.07) / 10) * 10;
+        suggestion = `น้ำหนักเฉลี่ยยังไม่ขยับขึ้นตามเป้า Muscle Gain อาจพิจารณาเพิ่มเป็น ~${nextCal} kcal/วัน`;
+      }
+    }
+
+    return {
+      sufficient: true,
+      confidence,
+      confidenceLabel,
+      estimatedMaintenance,
+      currentCalorieTarget: currentTarget,
+      actualAvgIntake: Math.round(analytics.avgCalories),
+      weeklyWeightChangeKg: Number(weeklyWeightChangeKg.toFixed(2)),
+      weeksAnalyzed: Number(spanWeeks.toFixed(1)),
+      loggedDaysCount: analytics.loggedDaysCount,
+      lookbackDays,
+      loggingConsistencyPct: Math.round(loggingConsistencyPct),
+      weightSamples: weightEntries.length,
+      explanation: `วิเคราะห์จากน้ำหนักเฉลี่ยรายสัปดาห์ตลอด ${spanWeeks.toFixed(1)} สัปดาห์ (${weightEntries.length} ครั้ง) เพื่อตัดความผันผวนของน้ำรายวัน ร่วมกับบันทึกอาหารจริง ${analytics.loggedDaysCount}/${lookbackDays} วัน (${Math.round(loggingConsistencyPct)}%)`,
+      suggestion
     };
   }
 
@@ -654,7 +1000,10 @@ window.CALC = (() => {
     setVolume, isWorkingSet, sessionMetrics, est1RM, detectPRs, analyzeOverload,
     scaleFood, sumNutrients, calcRecipe,
     resolveBody, weeklyWeightAvgs, weeklyWeightRate, bodyDelta,
-    generateRecommendations, calculateTDEE, calculateBarbellPlates,
+    generateRecommendations,
+    ACTIVITY_LEVELS, GOAL_PRESETS, verifyMacroCalories, calculateTDEE,
+    resolveActiveNutritionGoal, estimateAdaptiveTDEE,
+    calculateBarbellPlates,
     buildInBodyCards, evaluateInBodyConsistency,
     mergeMealNotesIntoAgg, computeWeeklyNutritionAnalytics, detectDuplicateFoodLog
   };
