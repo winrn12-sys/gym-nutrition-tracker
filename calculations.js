@@ -468,6 +468,102 @@ window.CALC = (() => {
     return { level: "consistent", headline: "เงื่อนไขการวัดสม่ำเสมอดี", reasons: reasons.length ? reasons : ["เวลาและเงื่อนไขก่อนวัดใกล้เคียงกับครั้งก่อน"], warning: null };
   }
 
+  // ---- WEEKLY NUTRITION ANALYTICS & DUPLICATE DETECTION ----
+  function computeWeeklyNutritionAnalytics({ today, foodLogs, bodyMeasurements, activeGoal, days = 7 }) {
+    const dayPoints = [];
+    const loggedDays = [];
+    let missingLogDays = 0;
+
+    for (let i = days - 1; i >= 0; i--) {
+      const date = addDays(today, -i);
+      const logsForDay = foodLogs.filter((l) => l.date === date);
+      if (logsForDay.length === 0) {
+        missingLogDays += 1;
+        dayPoints.push({ date, logged: false, calories: null, protein: null, carbs: null, fat: null, fiber: null });
+      } else {
+        const agg = sumNutrients(logsForDay.map((l) => l.snapshot));
+        const pt = {
+          date,
+          logged: true,
+          calories: agg.totals.calories,
+          protein: agg.totals.protein,
+          carbs: agg.totals.carbs,
+          fat: agg.totals.fat,
+          fiber: agg.totals.fiber
+        };
+        dayPoints.push(pt);
+        loggedDays.push(pt);
+      }
+    }
+
+    const avgOf = (key) => {
+      const valid = loggedDays.map((d) => d[key]).filter((v) => v !== null && v !== undefined);
+      if (!valid.length) return null;
+      return valid.reduce((a, b) => a + b, 0) / valid.length;
+    };
+
+    const calMin = activeGoal ? (activeGoal.caloriesMin ?? activeGoal.calories) : null;
+    const calMax = activeGoal ? (activeGoal.caloriesMax ?? activeGoal.calories) : null;
+    const proTarget = activeGoal?.protein ?? null;
+
+    let calCompliantDays = 0;
+    let calEvaluatedDays = 0;
+    let proCompliantDays = 0;
+    let proEvaluatedDays = 0;
+
+    for (const d of loggedDays) {
+      if (d.calories !== null && calMin !== null && calMax !== null) {
+        calEvaluatedDays += 1;
+        // Allow ±50 kcal practical tolerance when min === max, exact range when min < max
+        const lo = calMin === calMax ? calMin - 50 : calMin;
+        const hi = calMin === calMax ? calMax + 50 : calMax;
+        if (d.calories >= lo && d.calories <= hi) calCompliantDays += 1;
+      }
+      if (d.protein !== null && proTarget !== null && proTarget > 0) {
+        proEvaluatedDays += 1;
+        if (d.protein >= proTarget * 0.95) proCompliantDays += 1;
+      }
+    }
+
+    const startDate = addDays(today, -(days - 1));
+    const weightsInPeriod = (bodyMeasurements || [])
+      .filter((m) => m.date >= startDate && m.date <= today && m.weightKg != null)
+      .map((m) => m.weightKg);
+    const weeklyAvgWeightKg = weightsInPeriod.length
+      ? weightsInPeriod.reduce((a, b) => a + b, 0) / weightsInPeriod.length
+      : null;
+
+    return {
+      daysAnalyzed: days,
+      loggedDaysCount: loggedDays.length,
+      missingLogDays,
+      avgCalories: avgOf("calories"),
+      avgProtein: avgOf("protein"),
+      avgCarbs: avgOf("carbs"),
+      avgFat: avgOf("fat"),
+      avgFiber: avgOf("fiber"),
+      weeklyAvgWeightKg,
+      calorieCompliancePct: calEvaluatedDays ? (calCompliantDays / calEvaluatedDays) * 100 : null,
+      calorieCompliantDays: calCompliantDays,
+      calorieEvaluatedDays: calEvaluatedDays,
+      proteinCompliancePct: proEvaluatedDays ? (proCompliantDays / proEvaluatedDays) * 100 : null,
+      proteinCompliantDays: proCompliantDays,
+      proteinEvaluatedDays: proEvaluatedDays,
+      dayPoints
+    };
+  }
+
+  function detectDuplicateFoodLog(existingLogs, candidate) {
+    return existingLogs.some(
+      (l) =>
+        l.date === candidate.date &&
+        l.meal === candidate.meal &&
+        l.foodName === candidate.foodName &&
+        Number(l.qty) === Number(candidate.qty) &&
+        l.unit === candidate.unit
+    );
+  }
+
   return {
     todayStr, addDays, diffDays, weekStart,
     dispWeight, toKg, dispLen, toCm, dispWater, fmt,
@@ -475,6 +571,7 @@ window.CALC = (() => {
     scaleFood, sumNutrients, calcRecipe,
     resolveBody, weeklyWeightAvgs, weeklyWeightRate, bodyDelta,
     generateRecommendations, calculateTDEE, calculateBarbellPlates,
-    buildInBodyCards, evaluateInBodyConsistency
+    buildInBodyCards, evaluateInBodyConsistency,
+    computeWeeklyNutritionAnalytics, detectDuplicateFoodLog
   };
 })();

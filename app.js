@@ -15,11 +15,29 @@
       .replace(/"/g, "&quot;");
   }
 
+  const LEGACY_CAT_MAP = {
+    meat: "protein",
+    egg_dairy: "dairy",
+    carb: "carbohydrates",
+    veg_fruit: "vegetables",
+    seasoning: "seasonings_sauces",
+    fat_nut: "oils_fats",
+    thai_dish: "ready_to_eat",
+    supplement: "supplements"
+  };
+
+  function normalizeFoodCategory(cat) {
+    if (!cat) return "custom";
+    return LEGACY_CAT_MAP[cat] || cat;
+  }
+
   function defaultState() {
     return {
       settings: {
         displayName: "Athlete",
-        heightCm: null,
+        age: 18,
+        heightCm: 175,
+        defaultWeightKg: 83,
         weightUnit: "kg",
         lengthUnit: "cm",
         waterUnit: "ml",
@@ -33,13 +51,28 @@
       sessions: [],
       prs: [],
       customFoods: [],
-      favoriteFoodIds: [],
+      foodOverrides: {},
+      favoriteFoodIds: ["fd_soy_pro", "fd_chk_raw", "fd_tender_raw", "fd_tilapia_raw", "fd_rice_ckd"],
       recipes: [],
       meals: ["เช้า (Breakfast)", "กลางวัน (Lunch)", "เย็น (Dinner)", "ของว่าง (Snacks)"],
       foodLogs: [],
       waterLogs: [],
       activityLogs: {},
-      nutritionGoals: [],
+      nutritionGoals: [
+        {
+          effectiveFrom: "2026-01-01",
+          goalType: "fat_loss",
+          calories: 2050,
+          caloriesMin: 2000,
+          caloriesMax: 2100,
+          protein: 160,
+          carbs: 215,
+          fat: 60,
+          fiber: 30,
+          sodium: 2300,
+          waterMl: 3000
+        }
+      ],
       bodyMeasurements: [],
       inbodyLogs: [],
       progressPhotos: [],
@@ -48,17 +81,29 @@
     };
   }
 
+  function mergeLoadedState(parsed) {
+    const base = defaultState();
+    return {
+      ...base,
+      ...parsed,
+      settings: { ...base.settings, ...(parsed.settings || {}) },
+      foodOverrides: parsed.foodOverrides && typeof parsed.foodOverrides === "object" ? parsed.foodOverrides : {},
+      favoriteFoodIds: Array.isArray(parsed.favoriteFoodIds) ? parsed.favoriteFoodIds : base.favoriteFoodIds,
+      customFoods: Array.isArray(parsed.customFoods)
+        ? parsed.customFoods.map((f) => ({ ...f, cat: normalizeFoodCategory(f.cat) }))
+        : [],
+      recipes: Array.isArray(parsed.recipes) ? parsed.recipes : [],
+      nutritionGoals: Array.isArray(parsed.nutritionGoals) && parsed.nutritionGoals.length > 0
+        ? parsed.nutritionGoals
+        : base.nutritionGoals
+    };
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultState();
-      const parsed = JSON.parse(raw);
-      return {
-        ...defaultState(),
-        ...parsed,
-        settings: { ...defaultState().settings, ...(parsed.settings || {}) },
-        favoriteFoodIds: Array.isArray(parsed.favoriteFoodIds) ? parsed.favoriteFoodIds : []
-      };
+      return mergeLoadedState(JSON.parse(raw));
     } catch {
       return defaultState();
     }
@@ -73,18 +118,23 @@
     exSearch: "",
     exMuscle: "all",
     exEquip: "all",
-    nutritionTab: "diary", // diary | foods | recipes | goals
+    nutritionTab: "diary", // diary | foods | favorites | recipes | analytics
     selectedDate: C.todayStr(),
     foodSearch: "",
     foodCat: "all",
     foodStateFilter: "all",
+    foodNeedsDataOnly: false,
+    editingFoodId: null,
     diarySearch: "",
     diaryCat: "all",
     diaryFavOnly: false,
-    pickedItemKey: "food:fd_tender_raw",
+    pickedItemKey: "food:fd_soy_pro",
     diaryMeal: state.meals[0] || "เช้า (Breakfast)",
-    diaryQty: 150,
-    diaryUnit: "g",
+    diaryQty: 2,
+    diaryUnit: "serving",
+    editingLogId: null,
+    favQuickMeal: state.meals[0] || "เช้า (Breakfast)",
+    nutrAnalyticsDays: 7,
     bodyTab: "inbody", // inbody | metrics | photos
     bodyRange: "90d",
     inbodyFormOpen: false,
@@ -93,6 +143,11 @@
     inbodyCmpCurrId: "",
     restSecLeft: 0,
     draftRecipeIngs: [],
+    recDraftName: "",
+    recDraftServings: 1,
+    recDraftCookedW: "",
+    recipeServingsMap: {},
+    recipeLogMeal: state.meals[0] || "กลางวัน (Lunch)",
     plateTarget: 80,
     plateBar: 20,
     calc1rmW: 80,
@@ -133,7 +188,7 @@
     redoStack.push(lastSavedJson);
     const prevJson = undoStack.pop();
     isHistoryReplay = true;
-    state = { ...defaultState(), ...JSON.parse(prevJson) };
+    state = mergeLoadedState(JSON.parse(prevJson));
     lastSavedJson = prevJson;
     localStorage.setItem(STORAGE_KEY, prevJson);
     isHistoryReplay = false;
@@ -147,7 +202,7 @@
     undoStack.push(lastSavedJson);
     const nextJson = redoStack.pop();
     isHistoryReplay = true;
-    state = { ...defaultState(), ...JSON.parse(nextJson) };
+    state = mergeLoadedState(JSON.parse(nextJson));
     lastSavedJson = nextJson;
     localStorage.setItem(STORAGE_KEY, nextJson);
     isHistoryReplay = false;
@@ -207,11 +262,67 @@
   }
 
   function allFoods() {
-    return [...REF.foods, ...state.customFoods];
+    const overrides = state.foodOverrides || {};
+    const refList = REF.foods.map((f) => {
+      const ov = overrides[f.id];
+      if (!ov) return f;
+      return { ...f, ...ov, cat: normalizeFoodCategory(ov.cat || f.cat), isOverridden: true };
+    });
+    const customList = (state.customFoods || []).map((f) => ({
+      ...f,
+      cat: normalizeFoodCategory(f.cat || "custom")
+    }));
+    return [...refList, ...customList];
   }
 
   function isFavFood(id) {
     return state.favoriteFoodIds.includes(id);
+  }
+
+  function foodQualityInfo(f) {
+    if (f.needsNutritionData || (f.calories === null && f.protein === null && f.carbs === null && f.fat === null)) {
+      return { label: "⚠️ Needs Nutrition Data", cls: "badge-danger", missing: true };
+    }
+    if (f.source === "verified_database") return { label: "Verified DB", cls: "badge-cooked", missing: false };
+    if (f.source === "manufacturer_label") return { label: "Label", cls: "badge-raw", missing: false };
+    if (f.source === "user_verified") return { label: "User Entered", cls: "badge-raw", missing: false };
+    return { label: "Estimated", cls: "badge-warn", missing: false };
+  }
+
+  function formatCalorieTarget(goal) {
+    if (!goal) return "—";
+    if (goal.caloriesMin != null && goal.caloriesMax != null && goal.caloriesMin !== goal.caloriesMax) {
+      return `${C.fmt(goal.caloriesMin, 0)}–${C.fmt(goal.caloriesMax, 0)}`;
+    }
+    return C.fmt(goal.calories, 0);
+  }
+
+  function remainingCaloriesSummary(consumed, goal) {
+    if (!goal) return "";
+    const val = consumed || 0;
+    const min = goal.caloriesMin ?? goal.calories;
+    const max = goal.caloriesMax ?? goal.calories;
+    if (min !== max) {
+      if (val < min) return `เหลืออีก <b>${C.fmt(min - val, 0)}–${C.fmt(max - val, 0)} kcal</b>`;
+      if (val <= max) return `<span style="color:var(--brand)">✓ อยู่ในช่วงเป้า (เหลือถึงเพดาน ${C.fmt(max - val, 0)} kcal)</span>`;
+      return `<span style="color:var(--warning)">เกินช่วงเป้า ${C.fmt(val - max, 0)} kcal</span>`;
+    }
+    const rem = goal.calories - val;
+    return rem >= 0 ? `เหลืออีก <b>${C.fmt(rem, 0)} kcal</b>` : `<span style="color:var(--warning)">เกินเป้า ${C.fmt(Math.abs(rem), 0)} kcal</span>`;
+  }
+
+  function getFrequentFoods(foods, limit = 6) {
+    const counts = new Map();
+    for (const l of state.foodLogs) {
+      const f = (l.foodId && foods.find((x) => x.id === l.foodId)) || foods.find((x) => x.name === l.foodName);
+      if (!f) continue;
+      counts.set(f.id, (counts.get(f.id) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, limit)
+      .map(([id, count]) => ({ food: foods.find((x) => x.id === id), count }))
+      .filter((x) => x.food);
   }
 
   function activeNutritionGoalFor(dateStr) {
@@ -448,10 +559,10 @@
                 ${svgCalorieRing(agg.totals.calories, goal?.calories)}
                 <div style="flex:1;min-width:170px">
                   <div class="card-sub" style="margin-bottom:2px">พลังงานวันนี้ (Calories)</div>
-                  <div class="kpi-val">${C.fmt(agg.totals.calories, 0, "0")} <span class="kpi-unit">/ ${goal ? C.fmt(goal.calories, 0) : "—"} kcal</span></div>
+                  <div class="kpi-val">${C.fmt(agg.totals.calories, 0, "0")} <span class="kpi-unit">/ ${formatCalorieTarget(goal)} kcal</span></div>
                   ${goal
-                    ? `<div class="card-sub" style="margin:6px 0 8px">${remCal >= 0 ? `เหลืออีก <b>${C.fmt(remCal, 0)} kcal</b>` : `<span style="color:var(--warning)">เกินเป้า ${C.fmt(Math.abs(remCal), 0)} kcal</span>`}</div>`
-                    : `<button class="btn btn-ghost btn-sm" data-goto="nutrition" data-subtab="goals" style="padding-left:0;color:var(--brand)">ตั้งเป้าหมาย + คำนวณ TDEE →</button>`}
+                    ? `<div class="card-sub" style="margin:6px 0 8px">${remainingCaloriesSummary(agg.totals.calories, goal)}</div>`
+                    : `<button class="btn btn-ghost btn-sm" data-goto="nutrition" data-subtab="analytics" style="padding-left:0;color:var(--brand)">ตั้งเป้าหมาย + คำนวณ TDEE →</button>`}
                   <div class="grid grid-3" style="gap:8px;font-size:11.5px">
                     <div><span style="color:#38bdf8">●</span> P <b>${C.fmt(agg.totals.protein, 0, "0")}</b>/${goal?.protein ?? "—"}g${goal ? progressBar(agg.totals.protein, goal.protein, "#38bdf8") : ""}</div>
                     <div><span style="color:#f59e0b">●</span> C <b>${C.fmt(agg.totals.carbs, 0, "0")}</b>/${goal?.carbs ?? "—"}g${goal ? progressBar(agg.totals.carbs, goal.carbs, "#f59e0b") : ""}</div>
@@ -863,7 +974,7 @@
   }
 
   // =========================================================================
-  // MODULE C: NUTRITION (Searchable Picker + Live Macro Preview + TDEE Helper)
+  // MODULE C: NUTRITION (Personal Food DB + Smart Logging + Saved Meals + Analytics)
   // =========================================================================
   function getPickedPreview(foods) {
     const [kind, id] = ui.pickedItemKey.split(":");
@@ -874,17 +985,32 @@
         const food = foods.find((f) => f.id === id);
         if (!food) return null;
         const scaled = C.scaleFood(food, qty, ui.diaryUnit);
-        return { name: food.name, state: food.state, servingUnit: food.servingUnit, gramsPerServing: food.gramsPerServing, nutrients: scaled.nutrients };
+        const pairFood = food.pairId ? foods.find((x) => x.id === food.pairId) : null;
+        return {
+          kind: "food",
+          food,
+          pairFood,
+          name: food.name,
+          state: food.state,
+          servingUnit: food.servingUnit,
+          gramsPerServing: food.gramsPerServing,
+          needsNutritionData: !!food.needsNutritionData,
+          nutrients: scaled.nutrients
+        };
       } else {
         const rec = state.recipes.find((r) => r.id === id);
         if (!rec) return null;
-        const calc = C.calcRecipe(rec.ingredients.map((i) => ({ food: foods.find((f) => f.id === i.foodId), quantity: i.qty, unit: i.unit })).filter((x) => x.food), rec.servings, rec.finalCookedWeightG);
+        const calc = C.calcRecipe(
+          rec.ingredients.map((i) => ({ food: foods.find((f) => f.id === i.foodId), quantity: i.qty, unit: i.unit })).filter((x) => x.food),
+          rec.servings,
+          rec.finalCookedWeightG
+        );
         const base = ui.diaryUnit === "g" ? calc.per100g : calc.perServing;
         if (!base) return null;
         const mult = ui.diaryUnit === "g" ? qty / 100 : qty;
         const n = {};
         for (const k of Object.keys(base)) n[k] = base[k] == null ? null : base[k] * mult;
-        return { name: rec.name, state: "homemade", servingUnit: "serving", gramsPerServing: null, nutrients: n };
+        return { kind: "recipe", recipe: rec, name: rec.name, state: "homemade", servingUnit: "serving", gramsPerServing: null, needsNutritionData: false, nutrients: n };
       }
     } catch {
       return null;
@@ -893,50 +1019,71 @@
 
   function renderNutrition() {
     const foods = allFoods();
+    const needsDataCount = foods.filter((f) => foodQualityInfo(f).missing).length;
+    const favFoods = foods.filter((f) => isFavFood(f.id));
+    const activeTab = ui.nutritionTab === "goals" ? "analytics" : ui.nutritionTab;
     let content = "";
 
-    if (ui.nutritionTab === "foods") {
+    if (activeTab === "foods") {
+      // TAB 2: PERSONAL FOOD DATABASE
       const q = ui.foodSearch.trim().toLowerCase();
       const filteredFoods = foods.filter((f) => {
-        const mQ = !q || f.name.toLowerCase().includes(q) || (f.brand || "").toLowerCase().includes(q);
-        const mC = ui.foodCat === "all" || (f.cat || "meat") === ui.foodCat;
+        const mQ = !q || f.name.toLowerCase().includes(q) || (f.brand || "").toLowerCase().includes(q) || (f.cat || "").toLowerCase().includes(q);
+        const mC = ui.foodCat === "all" || normalizeFoodCategory(f.cat) === ui.foodCat;
         const mS = ui.foodStateFilter === "all" || f.state === ui.foodStateFilter;
-        return mQ && mC && mS;
+        const mN = !ui.foodNeedsDataOnly || foodQualityInfo(f).missing;
+        return mQ && mC && mS && mN;
       });
+      const editFood = ui.editingFoodId ? foods.find((x) => x.id === ui.editingFoodId) : null;
+
       content = `
         <div class="stack">
           <div class="card">
-            <div class="card-title">เพิ่มรายการอาหารเอง (Custom Food)</div>
-            <div class="card-sub">แยกอาหารดิบ (raw) และสุก (cooked) เป็นคนละรายการ · ช่องที่ไม่ทราบค่าให้เว้นว่างไว้ (ระบบเก็บเป็น N/A ไม่ใช่ 0)</div>
+            <div class="row-between">
+              <div>
+                <div class="card-title">${editFood ? `✏️ แก้ไขข้อมูลอาหาร: ${esc(editFood.name)}` : "➕ เพิ่มรายการอาหารใหม่ (Personal Food Database)"}</div>
+                <div class="card-sub">กรอกตามฉลากผลิตภัณฑ์หรือค่าชั่งตวงจริง · ช่องที่ไม่ทราบค่าให้เว้นว่างไว้ (เก็บเป็น N/A ไม่แปลงเป็น 0) · การแก้ไขจะไม่กระทบประวัติการกินในอดีต</div>
+              </div>
+              ${editFood ? `<div class="row">
+                ${editFood.isOverridden ? `<button class="btn btn-outline btn-sm" id="reset-food-override-btn" data-food-id="${editFood.id}">รีเซ็ตค่าเริ่มต้น</button>` : ""}
+                <button class="btn btn-ghost btn-sm" id="cancel-edit-food-btn">ยกเลิกการแก้ไข</button>
+              </div>` : ""}
+            </div>
             <form id="add-food-form" class="grid grid-4" style="gap:10px">
-              <div class="field" style="grid-column:span 2"><label>ชื่ออาหาร *</label><input id="fd-name" required placeholder="เช่น สันในไก่หมักพริกไทย (ดิบ)" /></div>
-              <div class="field"><label>หมวดหมู่</label>
-                <select id="fd-cat">${REF.foodCategories.filter((c) => c.id !== "all").map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+              <div class="field" style="grid-column:span 2"><label>ชื่ออาหาร (ไทย/อังกฤษ) *</label><input id="fd-name" required value="${esc(editFood?.name || "")}" placeholder="เช่น อกไก่เซเว่น / ปลากระป๋องโรซ่า" /></div>
+              <div class="field"><label>ยี่ห้อ / ร้านค้า</label><input id="fd-brand" value="${esc(editFood?.brand || "")}" placeholder="เช่น ROZA, CP, 7-Eleven" /></div>
+              <div class="field"><label>หมวดหมู่ (10 หมวด) *</label>
+                <select id="fd-cat">${REF.foodCategories.filter((c) => c.id !== "all").map((c) => `<option value="${c.id}" ${(editFood?.cat || "custom") === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
               </div>
               <div class="field"><label>สถานะอาหาร *</label>
-                <select id="fd-state"><option value="raw">ดิบ (RAW)</option><option value="cooked">สุก (COOKED)</option><option value="packaged">บรรจุภัณฑ์ (PACKAGED)</option><option value="restaurant">ร้านอาหาร (RESTAURANT)</option><option value="homemade">ทำเอง (HOMEMADE)</option></select>
+                <select id="fd-state">
+                  ${[["raw", "ดิบ (RAW)"], ["cooked", "สุก (COOKED)"], ["packaged", "บรรจุภัณฑ์/ฉลาก (PACKAGED)"], ["restaurant", "ร้านอาหาร (RESTAURANT)"], ["homemade", "ทำเอง (HOMEMADE)"]].map(([v, l]) =>
+                    `<option value="${v}" ${(editFood?.state || "packaged") === v ? "selected" : ""}>${l}</option>`
+                  ).join("")}
+                </select>
               </div>
-              <div class="field"><label>แหล่งข้อมูล *</label>
-                <select id="fd-source">${REF.foodSources.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("")}</select>
+              <div class="field"><label>แหล่งที่มาของข้อมูล *</label>
+                <select id="fd-source">${REF.foodSources.map((s) => `<option value="${s.id}" ${(editFood?.source || "manufacturer_label") === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
               </div>
-              <div class="field"><label>ขนาดเสิร์ฟ *</label><input type="number" step="any" id="fd-size" value="100" required /></div>
-              <div class="field"><label>หน่วย *</label><input id="fd-unit" value="g" required placeholder="g, ฟอง, ชิ้น" /></div>
-              <div class="field"><label>กรัมต่อเสิร์ฟ (หากไม่ใช่ g)</label><input type="number" step="any" id="fd-gps" placeholder="เช่น 59" /></div>
-              <div class="field"><label>แคลอรี่ (kcal)</label><input type="number" step="any" id="fd-cal" placeholder="ว่าง = N/A" /></div>
-              <div class="field"><label>โปรตีน (g)</label><input type="number" step="any" id="fd-pro" /></div>
-              <div class="field"><label>คาร์บ (g)</label><input type="number" step="any" id="fd-carb" /></div>
-              <div class="field"><label>ไขมัน (g)</label><input type="number" step="any" id="fd-fat" /></div>
-              <div class="field"><label>ยี่ห้อ/ร้าน (เช่น 7-Eleven)</label><input id="fd-brand" placeholder="ไม่บังคับ" /></div>
-              <div class="field"><label>ใยอาหาร (g)</label><input type="number" step="any" id="fd-fib" placeholder="ว่าง = N/A" /></div>
-              <div class="field"><label>น้ำตาล (g)</label><input type="number" step="any" id="fd-sug" placeholder="ว่าง = N/A" /></div>
-              <div class="field"><label>โซเดียม (mg)</label><input type="number" step="any" id="fd-sod" placeholder="ว่าง = N/A" /></div>
-              <div style="grid-column:1/-1;text-align:right"><button class="btn btn-primary btn-sm" type="submit">+ บันทึกอาหาร</button></div>
+              <div class="field"><label>ขนาดต่อ 1 หน่วย *</label><input type="number" step="any" id="fd-size" value="${editFood?.servingSize ?? 100}" required /></div>
+              <div class="field"><label>หน่วยบริโภค *</label><input id="fd-unit" value="${esc(editFood?.servingUnit || "g")}" required placeholder="g, scoop, กระป๋อง, ฟอง" /></div>
+              <div class="field"><label>น้ำหนักกรัมต่อหน่วย (ถ้าไม่ใช่ g)</label><input type="number" step="any" id="fd-gps" value="${editFood?.gramsPerServing ?? ""}" placeholder="เช่น 20, 155" /></div>
+              <div class="field"><label>แคลอรี่ (kcal)</label><input type="number" step="any" id="fd-cal" value="${editFood?.calories ?? ""}" placeholder="ว่าง = N/A" /></div>
+              <div class="field"><label>โปรตีน (g)</label><input type="number" step="any" id="fd-pro" value="${editFood?.protein ?? ""}" placeholder="ว่าง = N/A" /></div>
+              <div class="field"><label>คาร์บ (g)</label><input type="number" step="any" id="fd-carb" value="${editFood?.carbs ?? ""}" placeholder="ว่าง = N/A" /></div>
+              <div class="field"><label>ไขมัน (g)</label><input type="number" step="any" id="fd-fat" value="${editFood?.fat ?? ""}" placeholder="ว่าง = N/A" /></div>
+              <div class="field"><label>ใยอาหาร (g)</label><input type="number" step="any" id="fd-fib" value="${editFood?.fiber ?? ""}" placeholder="ว่าง = N/A" /></div>
+              <div class="field"><label>น้ำตาล (g)</label><input type="number" step="any" id="fd-sug" value="${editFood?.sugar ?? ""}" placeholder="ว่าง = N/A" /></div>
+              <div class="field"><label>โซเดียม (mg)</label><input type="number" step="any" id="fd-sod" value="${editFood?.sodium ?? ""}" placeholder="ว่าง = N/A" /></div>
+              <div style="grid-column:1/-1;text-align:right">
+                <button class="btn btn-primary btn-sm" type="submit">${editFood ? "💾 บันทึกการแก้ไขอาหาร" : "+ เพิ่มเข้าคลังอาหาร"}</button>
+              </div>
             </form>
           </div>
 
           <div class="row">
-            <input id="food-db-search" value="${esc(ui.foodSearch)}" placeholder="🔍 ค้นหาอาหาร เช่น สันในไก่, ปลานิล, ไก่สับ, ไข่เบอร์ 0..." style="flex:2;min-width:220px" />
-            <select id="food-db-cat" style="flex:1;min-width:140px">${REF.foodCategories.map((c) => `<option value="${c.id}" ${ui.foodCat === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+            <input id="food-db-search" value="${esc(ui.foodSearch)}" placeholder="🔍 ค้นหาชื่อไทย/อังกฤษ/แบรนด์ เช่น Soy Protein, ROZA, อกไก่ดิบ, ปลานิล, ภูเขาทอง..." style="flex:2;min-width:220px" />
+            <select id="food-db-cat" style="flex:1;min-width:160px">${REF.foodCategories.map((c) => `<option value="${c.id}" ${ui.foodCat === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
             <select id="food-db-state" style="flex:1;min-width:130px">
               <option value="all" ${ui.foodStateFilter === "all" ? "selected" : ""}>ทุกสถานะ</option>
               <option value="raw" ${ui.foodStateFilter === "raw" ? "selected" : ""}>ดิบ (RAW)</option>
@@ -944,95 +1091,304 @@
               <option value="packaged" ${ui.foodStateFilter === "packaged" ? "selected" : ""}>บรรจุภัณฑ์</option>
               <option value="restaurant" ${ui.foodStateFilter === "restaurant" ? "selected" : ""}>ร้านอาหาร</option>
             </select>
+            <button class="btn btn-sm ${ui.foodNeedsDataOnly ? "btn-primary" : "btn-outline"}" id="food-needs-data-toggle">⚠️ รอข้อมูลฉลาก (${needsDataCount})</button>
           </div>
 
           <div class="card table-wrap">
+            <div class="card-sub" style="margin-bottom:8px">แสดง <b>${filteredFoods.length}</b> จากทั้งหมด ${foods.length} รายการ</div>
             <table>
-              <thead><tr><th>⭐</th><th>ชื่ออาหาร</th><th>สถานะ</th><th>เสิร์ฟ</th><th class="text-right">kcal</th><th class="text-right">P</th><th class="text-right">C</th><th class="text-right">F</th><th>แหล่งข้อมูล</th><th></th></tr></thead>
-              <tbody>${filteredFoods.map((f) => `
-                <tr>
+              <thead><tr><th>⭐</th><th>ชื่ออาหาร / แบรนด์</th><th>สถานะ</th><th>หน่วย</th><th class="text-right">kcal</th><th class="text-right">P</th><th class="text-right">C</th><th class="text-right">F</th><th>คุณภาพข้อมูล</th><th class="text-right">จัดการ</th></tr></thead>
+              <tbody>${filteredFoods.map((f) => {
+                const qInfo = foodQualityInfo(f);
+                return `<tr>
                   <td><button class="btn btn-ghost btn-sm" data-toggle-fav="${f.id}" style="padding:2px 5px;font-size:15px">${isFavFood(f.id) ? "⭐" : "☆"}</button></td>
-                  <td><b>${esc(f.name)}</b></td>
+                  <td>
+                    <b>${esc(f.name)}</b>
+                    ${f.brand ? `<div style="font-size:11px;color:var(--muted)">${esc(f.brand)}</div>` : ""}
+                    ${f.updatedAt ? `<div style="font-size:10px;color:var(--muted)">อัปเดต: ${f.updatedAt.slice(0, 10)}</div>` : ""}
+                  </td>
                   <td><span class="badge ${f.state === "raw" ? "badge-raw" : f.state === "cooked" ? "badge-cooked" : f.state === "restaurant" ? "badge-warn" : ""}">${f.state.toUpperCase()}</span></td>
                   <td>${f.servingSize} ${esc(f.servingUnit)}${f.servingUnit !== "g" && f.gramsPerServing ? ` (${f.gramsPerServing}g)` : ""}</td>
                   <td class="text-right"><b>${C.fmt(f.calories, 0, "N/A")}</b></td>
                   <td class="text-right">${C.fmt(f.protein, 1, "N/A")}</td>
                   <td class="text-right">${C.fmt(f.carbs, 1, "N/A")}</td>
                   <td class="text-right">${C.fmt(f.fat, 1, "N/A")}</td>
-                  <td style="font-size:11px;color:var(--muted)">${esc(REF.foodSources.find((s) => s.id === f.source)?.name || f.source)}</td>
-                  <td class="text-right">${!f.isRef ? `<button class="btn btn-ghost btn-sm" data-del-custom-food="${f.id}" style="color:var(--danger)">ลบ</button>` : ""}</td>
-                </tr>`).join("")}</tbody>
+                  <td><span class="badge ${qInfo.cls}">${qInfo.label}</span></td>
+                  <td class="text-right" style="white-space:nowrap">
+                    <button class="btn btn-outline btn-sm" data-jump-log="${f.id}" title="เลือกไปบันทึกใน Food Log">+ Log</button>
+                    <button class="btn btn-ghost btn-sm" data-edit-food="${f.id}" title="แก้ไขค่าโภชนาการ">✏️</button>
+                    ${!f.isRef ? `<button class="btn btn-ghost btn-sm" data-del-custom-food="${f.id}" style="color:var(--danger)">ลบ</button>` : ""}
+                  </td>
+                </tr>`;
+              }).join("")}</tbody>
             </table>
           </div>
         </div>`;
-    } else if (ui.nutritionTab === "recipes") {
-      const preview = ui.draftRecipeIngs.length ? (() => {
-        const srv = Number(document.getElementById("rec-servings")?.value || 2) || 2;
-        const cookedW = Number(document.getElementById("rec-cooked-w")?.value || 0) || null;
-        return C.calcRecipe(ui.draftRecipeIngs.map((i) => ({ food: foods.find((f) => f.id === i.foodId), quantity: i.qty, unit: i.unit })), srv, cookedW);
-      })() : null;
+    } else if (activeTab === "favorites") {
+      // TAB 3: FAVORITES & FREQUENTLY USED FOODS
+      const freqList = getFrequentFoods(foods, 8);
+      content = `
+        <div class="stack">
+          <div class="card row-between">
+            <div>
+              <div class="card-title" style="margin:0">⚡ Quick Add จากรายการโปรด &amp; อาหารที่กินประจำ</div>
+              <div class="card-sub" style="margin:2px 0 0">เลือกมื้อและวันที่ปลายทาง จากนั้นกดเพิ่มได้ทันทีใน 1 คลิก</div>
+            </div>
+            <div class="row">
+              <input type="date" id="nutr-date-picker" value="${ui.selectedDate}" style="width:150px" />
+              <select id="fav-quick-meal" style="width:185px">${state.meals.map((m) => `<option value="${esc(m)}" ${ui.favQuickMeal === m ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+            </div>
+          </div>
+
+          <div class="card stack">
+            <div class="card-title">⭐ รายการโปรดของคุณ (${favFoods.length})</div>
+            ${favFoods.length === 0 ? `<div class="empty">ยังไม่มีรายการโปรด กดดาว ☆ ที่อาหารในหน้า Food Database หรือ Food Log เพื่อปักหมุดไว้ที่นี่</div>` : `
+              <div class="grid grid-2">
+                ${favFoods.map((f) => {
+                  const qInfo = foodQualityInfo(f);
+                  const defQty = f.id === "fd_soy_pro" ? 2 : f.servingUnit === "g" ? 150 : 1;
+                  const defUnit = f.servingUnit === "g" ? "g" : "serving";
+                  return `<div class="card card-hover" style="padding:14px">
+                    <div class="row-between">
+                      <div>
+                        <b>${esc(f.name)}</b>
+                        <div class="row" style="margin-top:4px;gap:5px">
+                          <span class="badge ${f.state === "raw" ? "badge-raw" : f.state === "cooked" ? "badge-cooked" : ""}">${f.state.toUpperCase()}</span>
+                          <span class="badge ${qInfo.cls}">${qInfo.label}</span>
+                        </div>
+                      </div>
+                      <button class="btn btn-ghost btn-sm" data-toggle-fav="${f.id}" title="นำออกจากรายการโปรด">⭐</button>
+                    </div>
+                    <div class="card-sub" style="margin:8px 0">
+                      ${f.servingSize} ${esc(f.servingUnit)}: <b>${C.fmt(f.calories, 0, "N/A")} kcal</b> · P ${C.fmt(f.protein, 1, "N/A")}g · C ${C.fmt(f.carbs, 1, "N/A")}g · F ${C.fmt(f.fat, 1, "N/A")}g
+                    </div>
+                    <div class="row">
+                      <input type="number" step="any" min="0.1" value="${defQty}" id="fav-qty-${f.id}" style="width:82px" />
+                      <span style="font-size:12px;color:var(--muted)">${defUnit === "g" ? "g" : esc(f.servingUnit)}</span>
+                      <button class="btn btn-primary btn-sm" style="margin-left:auto" data-fav-quick-add="${f.id}:${defUnit}">+ เพิ่มเข้ามื้อ</button>
+                    </div>
+                  </div>`;
+                }).join("")}
+              </div>`}
+          </div>
+
+          <div class="card stack">
+            <div class="card-title">🔥 อาหารที่คุณบันทึกบ่อยที่สุด (Frequently Used)</div>
+            ${freqList.length === 0 ? `<div class="card-sub" style="margin:0">เมื่อเริ่มบันทึกอาหารประจำวัน ระบบจะจัดอันดับอาหารที่กินบ่อยให้ที่นี่อัตโนมัติ</div>` : `
+              <div class="grid grid-2">
+                ${freqList.map(({ food: f, count }) => `
+                  <div class="row-between" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px">
+                    <div>
+                      <b>${esc(f.name)}</b> <span class="badge">${count} ครั้ง</span>
+                      <div class="card-sub" style="margin:0">${C.fmt(f.calories, 0, "N/A")} kcal · P ${C.fmt(f.protein, 1, "N/A")}g / ${f.servingSize} ${esc(f.servingUnit)}</div>
+                    </div>
+                    <button class="btn btn-outline btn-sm" data-jump-log="${f.id}">+ Log</button>
+                  </div>`).join("")}
+              </div>`}
+          </div>
+        </div>`;
+    } else if (activeTab === "recipes") {
+      // TAB 4: SAVED MEALS & RECIPES
+      const draftServings = Number(ui.recDraftServings) || 1;
+      const draftCookedW = Number(ui.recDraftCookedW) || null;
+      const validDraftIngs = ui.draftRecipeIngs
+        .map((i) => ({ food: foods.find((f) => f.id === i.foodId), quantity: i.qty, unit: i.unit }))
+        .filter((x) => x.food);
+      const preview = validDraftIngs.length ? C.calcRecipe(validDraftIngs, draftServings, draftCookedW) : null;
 
       content = `
         <div class="stack">
+          <div class="card stack" style="gap:10px">
+            <div>
+              <div class="card-title">⚡ เมนูประจำที่กินซ้ำได้ — สร้างจากเทมเพลตใน 1 คลิก</div>
+              <div class="card-sub" style="margin:0">คำนวณจากวัตถุดิบจริงใน Food Database แยกดิบ/สุกถูกต้อง และแก้ไขจำนวน Serving ได้</div>
+            </div>
+            <div class="row" style="gap:8px">
+              ${REF.starterRecipes.map((sr, idx) => `<button class="btn btn-outline btn-sm btn-pill" data-add-starter-rec="${idx}">+ ${esc(sr.name.split(" (")[0])}</button>`).join("")}
+            </div>
+          </div>
+
           <div class="card stack">
             <div>
-              <div class="card-title">สร้างสูตรอาหาร (Recipe Builder — รองรับน้ำหนักหลังปรุงสุก)</div>
-              <div class="card-sub">ใส่วัตถุดิบดิบ/สุกและน้ำหนักสุกรวมหลังทำเสร็จ ระบบจะรักษาโปรตีน/คาร์บ/ไขมันรวมไว้เท่าเดิม และปรับความเข้มข้นต่อ 100g สุกให้ถูกต้อง</div>
+              <div class="card-title">🍲 สร้างเมนูอาหาร / สูตรอาหารใหม่ (Recipe Builder)</div>
+              <div class="card-sub">เลือกวัตถุดิบหลายรายการ กำหนดปริมาณดิบ/สุก และปรับจำนวนเสิร์ฟได้ตามต้องการ</div>
             </div>
             <div class="grid grid-3">
-              <div class="field"><label>ชื่อสูตรอาหาร *</label><input id="rec-name" placeholder="เช่น ข้าวกล่องสันในไก่+ไข่ต้ม" /></div>
-              <div class="field"><label>จำนวนเสิร์ฟ *</label><input type="number" id="rec-servings" value="2" min="0.5" step="0.5" /></div>
-              <div class="field"><label>น้ำหนักสุกรวมหลังทำเสร็จ (กรัม)</label><input type="number" id="rec-cooked-w" placeholder="เช่น 650 (ไม่บังคับ)" /></div>
+              <div class="field"><label>ชื่อเมนู / สูตรอาหาร *</label><input id="rec-name" value="${esc(ui.recDraftName)}" placeholder="เช่น Chicken Rice / ข้าวกล่องสันในไก่" /></div>
+              <div class="field"><label>จำนวนเสิร์ฟ *</label><input type="number" id="rec-servings" value="${draftServings}" min="0.5" step="0.5" /></div>
+              <div class="field"><label>น้ำหนักสุกรวมหลังทำเสร็จ (g, ไม่บังคับ)</label><input type="number" id="rec-cooked-w" value="${esc(ui.recDraftCookedW)}" placeholder="เช่น 550" /></div>
             </div>
             <div class="row" style="background:var(--surface-alt);padding:10px;border-radius:10px">
-              <select id="rec-ing-food" style="flex:3;min-width:200px">${foods.map((f) => `<option value="${f.id}">${esc(f.name)} [${f.state.toUpperCase()}]</option>`).join("")}</select>
-              <input type="number" id="rec-ing-qty" value="100" style="width:90px" />
-              <select id="rec-ing-unit" style="width:100px"><option value="g">g</option><option value="serving">serving</option></select>
+              <select id="rec-ing-food" style="flex:3;min-width:200px">${foods.filter((f) => !foodQualityInfo(f).missing).map((f) => `<option value="${f.id}">${esc(f.name)} [${f.state.toUpperCase()}]</option>`).join("")}</select>
+              <input type="number" step="any" id="rec-ing-qty" value="150" style="width:90px" />
+              <select id="rec-ing-unit" style="width:110px"><option value="g">g</option><option value="serving">serving</option></select>
               <button class="btn btn-outline btn-sm" id="rec-add-ing-btn">+ ใส่วัตถุดิบ</button>
             </div>
             ${ui.draftRecipeIngs.length ? `
               <div class="stack" style="gap:6px;font-size:12.5px">
                 ${ui.draftRecipeIngs.map((ing, i) => {
                   const f = foods.find((x) => x.id === ing.foodId);
-                  return `<div class="row-between"><span>${esc(f?.name)} — <b>${ing.qty} ${ing.unit}</b></span><button class="btn btn-ghost btn-sm" data-rem-ing="${i}" style="color:var(--danger)">ลบ</button></div>`;
+                  return `<div class="row-between"><span>${esc(f?.name)} <span class="badge ${f?.state === "raw" ? "badge-raw" : "badge-cooked"}">${(f?.state || "").toUpperCase()}</span> — <b>${ing.qty} ${ing.unit === "serving" ? esc(f?.servingUnit || "serving") : ing.unit}</b></span><button class="btn btn-ghost btn-sm" data-rem-ing="${i}" style="color:var(--danger)">ลบ</button></div>`;
                 }).join("")}
               </div>
               <div class="alert alert-success">
-                <b>รวมทั้งสูตร:</b> ${C.fmt(preview.total.calories, 0, "N/A")} kcal · P ${C.fmt(preview.total.protein, 1)}g · C ${C.fmt(preview.total.carbs, 1)}g · F ${C.fmt(preview.total.fat, 1)}g
-                ${preview.rawWeightG ? ` · น้ำหนักดิบรวม ${C.fmt(preview.rawWeightG, 0)}g` : ""}
+                <b>รวมทั้งสูตร:</b> ${C.fmt(preview.total.calories, 0, "N/A")} kcal · P ${C.fmt(preview.total.protein, 1, "N/A")}g · C ${C.fmt(preview.total.carbs, 1, "N/A")}g · F ${C.fmt(preview.total.fat, 1, "N/A")}g
+                <br/><b>ต่อ 1 เสิร์ฟ:</b> ${C.fmt(preview.perServing.calories, 0, "N/A")} kcal · P ${C.fmt(preview.perServing.protein, 1, "N/A")}g · C ${C.fmt(preview.perServing.carbs, 1, "N/A")}g · F ${C.fmt(preview.perServing.fat, 1, "N/A")}g
+                ${preview.rawWeightG ? ` · น้ำหนักวัตถุดิบรวม ${C.fmt(preview.rawWeightG, 0)}g` : ""}
               </div>
-              <div style="text-align:right"><button class="btn btn-primary btn-sm" id="save-recipe-btn">💾 บันทึกสูตรอาหาร</button></div>
-            ` : `<div class="card-sub">เพิ่มวัตถุดิบอย่างน้อย 1 รายการเพื่อดูสรุปสารอาหาร</div>`}
+              <div style="text-align:right"><button class="btn btn-primary btn-sm" id="save-recipe-btn">💾 บันทึกเป็น Saved Meal</button></div>
+            ` : `<div class="card-sub">เพิ่มวัตถุดิบอย่างน้อย 1 รายการเพื่อดูสรุปสารอาหารรวมและต่อเสิร์ฟ</div>`}
+          </div>
+
+          <div class="row-between">
+            <div class="card-title" style="margin:0">เมนูที่บันทึกไว้ (${state.recipes.length})</div>
+            <div class="row">
+              <span style="font-size:12px;color:var(--muted)">เพิ่มลงมื้อ:</span>
+              <select id="rec-log-meal" style="width:185px">${state.meals.map((m) => `<option value="${esc(m)}" ${ui.recipeLogMeal === m ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+            </div>
           </div>
 
           <div class="grid grid-2">
-            ${state.recipes.length === 0 ? `<div class="empty" style="grid-column:1/-1">ยังไม่มีสูตรอาหารที่บันทึกไว้</div>` : state.recipes.map((r) => {
-              const calc = C.calcRecipe(r.ingredients.map((i) => ({ food: foods.find((f) => f.id === i.foodId), quantity: i.qty, unit: i.unit })).filter((x) => x.food), r.servings, r.finalCookedWeightG);
-              return `<div class="card card-hover">
+            ${state.recipes.length === 0 ? `<div class="empty" style="grid-column:1/-1">ยังไม่มีเมนูที่บันทึกไว้ — กดปุ่มเทมเพลตด้านบนหรือสร้างเมนูของคุณเองได้เลย</div>` : state.recipes.map((r) => {
+              const calc = C.calcRecipe(
+                r.ingredients.map((i) => ({ food: foods.find((f) => f.id === i.foodId), quantity: i.qty, unit: i.unit })).filter((x) => x.food),
+                r.servings,
+                r.finalCookedWeightG
+              );
+              const logSrv = ui.recipeServingsMap[r.id] ?? 1;
+              const scaledCal = calc.perServing.calories != null ? calc.perServing.calories * logSrv : null;
+              const scaledPro = calc.perServing.protein != null ? calc.perServing.protein * logSrv : null;
+              const scaledCarb = calc.perServing.carbs != null ? calc.perServing.carbs * logSrv : null;
+              const scaledFat = calc.perServing.fat != null ? calc.perServing.fat * logSrv : null;
+              return `<div class="card card-hover stack" style="gap:10px">
                 <div class="row-between">
-                  <div><b>🍲 ${esc(r.name)}</b><div class="card-sub" style="margin:0">${r.servings} เสิร์ฟ ${r.finalCookedWeightG ? `· น้ำหนักสุกรวม ${r.finalCookedWeightG}g` : ""}</div></div>
+                  <div>
+                    <b>🍲 ${esc(r.name)}</b>
+                    <div class="card-sub" style="margin:0">${r.servings} เสิร์ฟ/สูตร ${r.finalCookedWeightG ? `· น้ำหนักสุกรวม ${r.finalCookedWeightG}g` : ""}</div>
+                  </div>
                   <button class="btn btn-ghost btn-sm" data-del-recipe="${r.id}" style="color:var(--danger)">ลบ</button>
                 </div>
-                <div style="font-size:12.5px;margin-top:8px">
-                  ต่อ 1 เสิร์ฟ: <b>${C.fmt(calc.perServing.calories, 0)} kcal</b> · P ${C.fmt(calc.perServing.protein, 1)}g · C ${C.fmt(calc.perServing.carbs, 1)}g · F ${C.fmt(calc.perServing.fat, 1)}g
+                <div style="font-size:11.5px;color:var(--muted)">
+                  ${r.ingredients.map((i) => {
+                    const f = foods.find((x) => x.id === i.foodId);
+                    return `• ${esc(f?.name || "Unknown")} (${i.qty} ${i.unit === "serving" ? esc(f?.servingUnit || "serving") : i.unit})`;
+                  }).join("<br/>")}
+                </div>
+                <div style="background:var(--surface-alt);padding:10px;border-radius:10px;font-size:12.5px">
+                  <div><b>${logSrv} เสิร์ฟ = ${C.fmt(scaledCal, 0, "N/A")} kcal</b> · P <b>${C.fmt(scaledPro, 1, "N/A")}g</b> · C ${C.fmt(scaledCarb, 1, "N/A")}g · F ${C.fmt(scaledFat, 1, "N/A")}g</div>
+                  <div class="row" style="margin-top:8px">
+                    <label style="font-size:11.5px;color:var(--muted)">จำนวนเสิร์ฟ:</label>
+                    <input type="number" step="0.5" min="0.5" value="${logSrv}" data-rec-srv="${r.id}" style="width:76px" />
+                    <button class="btn btn-primary btn-sm" style="margin-left:auto" data-log-recipe-now="${r.id}">+ เพิ่มลง Food Log</button>
+                  </div>
                 </div>
               </div>`;
             }).join("")}
           </div>
         </div>`;
-    } else if (ui.nutritionTab === "goals") {
+    } else if (activeTab === "analytics") {
+      // TAB 5: WEEKLY NUTRITION ANALYTICS & USER NUTRITION SETTINGS
+      const today = C.todayStr();
+      const activeGoal = activeNutritionGoalFor(today);
+      const weekly = C.computeWeeklyNutritionAnalytics({
+        today,
+        foodLogs: state.foodLogs,
+        bodyMeasurements: state.bodyMeasurements,
+        activeGoal,
+        days: ui.nutrAnalyticsDays
+      });
+      const calPts = weekly.dayPoints.filter((d) => d.logged && d.calories !== null).map((d) => ({ label: d.date.slice(5), value: d.calories }));
+      const proPts = weekly.dayPoints.filter((d) => d.logged && d.protein !== null).map((d) => ({ label: d.date.slice(5), value: d.protein }));
+
       const latest = state.nutritionGoals.slice().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
-      const latestW = state.bodyMeasurements.slice().sort((a, b) => b.date.localeCompare(a.date)).find((m) => m.weightKg)?.weightKg || 70;
+      const latestW = state.bodyMeasurements.slice().sort((a, b) => b.date.localeCompare(a.date)).find((m) => m.weightKg)?.weightKg || state.settings.defaultWeightKg || 83;
+      const userAge = state.settings.age || 18;
+      const userHt = state.settings.heightCm || 175;
+
       content = `
         <div class="stack">
+          <div class="row-between">
+            <div>
+              <div class="card-title" style="margin:0">📊 วิเคราะห์โภชนาการรายสัปดาห์ (Weekly Nutrition Analytics)</div>
+              <div class="card-sub" style="margin:2px 0 0">แยก Missing Log ออกจากวันที่กินน้อยจริง — ไม่นำวันที่ไม่บันทึกมาหารเป็น 0 kcal</div>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm btn-pill ${ui.nutrAnalyticsDays === 7 ? "btn-primary" : "btn-outline"}" data-na-days="7">7 วันล่าสุด</button>
+              <button class="btn btn-sm btn-pill ${ui.nutrAnalyticsDays === 14 ? "btn-primary" : "btn-outline"}" data-na-days="14">14 วันล่าสุด</button>
+            </div>
+          </div>
+
+          ${weekly.missingLogDays > 0 ? `
+            <div class="alert alert-warn">
+              ⚠️ มี <b>${weekly.missingLogDays} วัน</b> จาก ${weekly.daysAnalyzed} วันที่ไม่มีการบันทึกอาหาร (Missing Log) — ระบบ <b>ไม่นำมาคิดเป็น 0 kcal</b> โดยคำนวณค่าเฉลี่ยจาก <b>${weekly.loggedDaysCount} วันที่บันทึกจริง</b> เท่านั้น
+            </div>` : ""}
+
+          <div class="grid grid-4">
+            <div class="card">
+              <div class="card-sub">แคลอรี่เฉลี่ย/วัน (เฉพาะวันที่บันทึก)</div>
+              <div class="kpi-val">${C.fmt(weekly.avgCalories, 0, "—")} <span class="kpi-unit">kcal</span></div>
+              <div class="card-sub" style="margin:4px 0 0">เป้า: ${formatCalorieTarget(activeGoal)} kcal</div>
+            </div>
+            <div class="card">
+              <div class="card-sub">โปรตีนเฉลี่ย/วัน</div>
+              <div class="kpi-val" style="color:var(--info)">${C.fmt(weekly.avgProtein, 1, "—")} <span class="kpi-unit">g</span></div>
+              <div class="card-sub" style="margin:4px 0 0">เป้า: ${activeGoal ? `${activeGoal.protein} g` : "—"} · C ${C.fmt(weekly.avgCarbs, 0, "—")}g / F ${C.fmt(weekly.avgFat, 0, "—")}g</div>
+            </div>
+            <div class="card">
+              <div class="card-sub">น้ำหนักเฉลี่ยช่วง ${weekly.daysAnalyzed} วัน</div>
+              <div class="kpi-val">${weekly.weeklyAvgWeightKg != null ? C.fmt(weekly.weeklyAvgWeightKg, 1) : "—"} <span class="kpi-unit">kg</span></div>
+              <div class="card-sub" style="margin:4px 0 0">บันทึกอาหารแล้ว ${weekly.loggedDaysCount}/${weekly.daysAnalyzed} วัน</div>
+            </div>
+            <div class="card">
+              <div class="card-sub">ความสม่ำเสมอตามเป้า (Compliance)</div>
+              <div style="font-size:13px;margin-top:6px" class="stack">
+                <div>แคลอรี่ตามเป้า: <b>${weekly.calorieCompliancePct != null ? `${C.fmt(weekly.calorieCompliancePct, 0)}% (${weekly.calorieCompliantDays}/${weekly.calorieEvaluatedDays} วัน)` : "—"}</b></div>
+                <div>โปรตีนถึงเป้า (≥95%): <b>${weekly.proteinCompliancePct != null ? `${C.fmt(weekly.proteinCompliancePct, 0)}% (${weekly.proteinCompliantDays}/${weekly.proteinEvaluatedDays} วัน)` : "—"}</b></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-2">
+            <div class="card"><div class="card-title">แคลอรี่รายวัน — เฉพาะวันที่บันทึก (kcal)</div>${svgBarChart(calPts, "#10b981", "kcal")}</div>
+            <div class="card"><div class="card-title">โปรตีนรายวัน — เฉพาะวันที่บันทึก (g)</div>${svgBarChart(proPts, "#38bdf8", "g")}</div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">🎯 เป้าหมายโภชนาการรายวัน (รองรับช่วง Calorie Range เช่น 2,000–2,100 kcal)</div>
+            <div class="card-sub">ค่าเริ่มต้นของคุณ: อายุ ${userAge} ปี · สูง ${userHt} cm · น้ำหนัก ${latestW} kg · เป้า 2,000–2,100 kcal · โปรตีน 160 g/วัน (แก้ไขได้ตลอดเวลา)</div>
+            <form id="save-goal-form" class="grid grid-4" style="gap:10px;margin-top:8px">
+              <div class="field"><label>ประเภทเป้าหมาย</label>
+                <select id="g-type">
+                  <option value="fat_loss" ${latest?.goalType === "fat_loss" ? "selected" : ""}>ลดไขมัน (Fat Loss)</option>
+                  <option value="muscle_gain" ${latest?.goalType === "muscle_gain" ? "selected" : ""}>เพิ่มกล้ามเนื้อ (Muscle Gain)</option>
+                  <option value="maintenance" ${latest?.goalType === "maintenance" ? "selected" : ""}>คงน้ำหนัก (Maintenance)</option>
+                  <option value="recomposition" ${latest?.goalType === "recomposition" ? "selected" : ""}>Recomposition</option>
+                  <option value="custom" ${latest?.goalType === "custom" ? "selected" : ""}>กำหนดเอง (Custom)</option>
+                </select>
+              </div>
+              <div class="field"><label>มีผลตั้งแต่วันที่ *</label><input type="date" id="g-date" value="${ui.selectedDate}" required /></div>
+              <div class="field"><label>แคลอรี่ต่ำสุด (Min kcal) *</label><input type="number" id="g-cal-min" value="${latest?.caloriesMin ?? latest?.calories ?? 2000}" required min="800" /></div>
+              <div class="field"><label>แคลอรี่สูงสุด (Max kcal) *</label><input type="number" id="g-cal-max" value="${latest?.caloriesMax ?? latest?.calories ?? 2100}" required min="800" /></div>
+              <div class="field"><label>โปรตีน (g/วัน) *</label><input type="number" id="g-pro" value="${latest?.protein ?? 160}" required min="0" /></div>
+              <div class="field"><label>คาร์บ (g/วัน) *</label><input type="number" id="g-carb" value="${latest?.carbs ?? 215}" required min="0" /></div>
+              <div class="field"><label>ไขมัน (g/วัน) *</label><input type="number" id="g-fat" value="${latest?.fat ?? 60}" required min="0" /></div>
+              <div class="field"><label>ใยอาหาร (g)</label><input type="number" id="g-fib" value="${latest?.fiber ?? 30}" min="0" /></div>
+              <div class="field"><label>โซเดียมสูงสุด (mg)</label><input type="number" id="g-sod" value="${latest?.sodium ?? 2300}" min="0" /></div>
+              <div class="field"><label>น้ำดื่ม (ml)</label><input type="number" id="g-water" value="${latest?.waterMl ?? 3000}" min="0" step="100" /></div>
+              <div style="grid-column:span 2;display:flex;align-items:flex-end;justify-content:flex-end">
+                <button class="btn btn-primary btn-sm" type="submit">💾 บันทึกเป้าหมาย</button>
+              </div>
+            </form>
+          </div>
+
           <div class="card">
             <div class="card-title">🧮 ผู้ช่วยคำนวณ TDEE &amp; มาโครแนะนำ (Mifflin-St Jeor)</div>
-            <div class="card-sub">คำนวณเป็นแนวทางเบื้องต้นเท่านั้น ระบบจะไม่เขียนทับเป้าหมายของคุณอัตโนมัติจนกว่าคุณจะกดบันทึกเอง</div>
+            <div class="card-sub">ใช้เป็นข้อมูลประกอบการตัดสินใจเท่านั้น ระบบไม่เขียนทับเป้าหมายของคุณจนกว่าคุณจะกดบันทึกเอง</div>
             <div class="grid grid-4" style="gap:10px">
               <div class="field"><label>เพศ</label><select id="tdee-sex"><option value="male">ชาย</option><option value="female">หญิง</option></select></div>
-              <div class="field"><label>อายุ (ปี)</label><input type="number" id="tdee-age" value="25" /></div>
+              <div class="field"><label>อายุ (ปี)</label><input type="number" id="tdee-age" value="${userAge}" /></div>
               <div class="field"><label>น้ำหนัก (kg)</label><input type="number" step="0.1" id="tdee-wt" value="${latestW}" /></div>
-              <div class="field"><label>ส่วนสูง (cm)</label><input type="number" id="tdee-ht" value="${state.settings.heightCm || 175}" /></div>
+              <div class="field"><label>ส่วนสูง (cm)</label><input type="number" id="tdee-ht" value="${userHt}" /></div>
               <div class="field" style="grid-column:span 2"><label>ระดับกิจกรรม</label>
                 <select id="tdee-act">
                   <option value="1.2">นั่งทำงาน ไม่ออกกำลังกาย (1.2)</option>
@@ -1050,51 +1406,30 @@
           </div>
 
           <div class="card">
-            <div class="card-title">ตั้งเป้าหมายโภชนาการรายวัน (Effective-Dated)</div>
-            <form id="save-goal-form" class="grid grid-3" style="gap:10px;margin-top:8px">
-              <div class="field"><label>ประเภทเป้าหมาย</label>
-                <select id="g-type">
-                  <option value="fat_loss" ${latest?.goalType === "fat_loss" ? "selected" : ""}>ลดไขมัน (Fat Loss)</option>
-                  <option value="muscle_gain" ${latest?.goalType === "muscle_gain" ? "selected" : ""}>เพิ่มกล้ามเนื้อ (Muscle Gain)</option>
-                  <option value="maintenance" ${latest?.goalType === "maintenance" ? "selected" : ""}>คงน้ำหนัก (Maintenance)</option>
-                  <option value="recomposition" ${latest?.goalType === "recomposition" ? "selected" : ""}>Recomposition</option>
-                  <option value="custom" ${latest?.goalType === "custom" ? "selected" : ""}>กำหนดเอง (Custom)</option>
-                </select>
-              </div>
-              <div class="field"><label>มีผลตั้งแต่วันที่ *</label><input type="date" id="g-date" value="${ui.selectedDate}" required /></div>
-              <div class="field"><label>แคลอรี่ (kcal) *</label><input type="number" id="g-cal" value="${latest?.calories ?? ""}" required min="800" /></div>
-              <div class="field"><label>โปรตีน (g) *</label><input type="number" id="g-pro" value="${latest?.protein ?? ""}" required min="0" /></div>
-              <div class="field"><label>คาร์บ (g) *</label><input type="number" id="g-carb" value="${latest?.carbs ?? ""}" required min="0" /></div>
-              <div class="field"><label>ไขมัน (g) *</label><input type="number" id="g-fat" value="${latest?.fat ?? ""}" required min="0" /></div>
-              <div class="field"><label>ใยอาหาร (g)</label><input type="number" id="g-fib" value="${latest?.fiber ?? ""}" min="0" /></div>
-              <div class="field"><label>โซเดียมสูงสุด (mg)</label><input type="number" id="g-sod" value="${latest?.sodium ?? ""}" min="0" /></div>
-              <div class="field"><label>น้ำดื่ม (ml)</label><input type="number" id="g-water" value="${latest?.waterMl ?? ""}" min="0" step="100" /></div>
-              <div style="grid-column:1/-1;text-align:right"><button class="btn btn-primary btn-sm" type="submit">💾 บันทึกเป้าหมาย</button></div>
-            </form>
-          </div>
-          <div class="card">
             <div class="card-title">ประวัติเป้าหมายโภชนาการ</div>
             ${state.nutritionGoals.length === 0 ? `<div class="card-sub">ยังไม่ได้ตั้งเป้าหมาย</div>` : `
               <div class="table-wrap"><table>
-                <thead><tr><th>วันที่มีผล</th><th>เป้าหมาย</th><th class="text-right">แคลอรี่</th><th class="text-right">P / C / F (g)</th><th class="text-right">น้ำ (ml)</th></tr></thead>
+                <thead><tr><th>วันที่มีผล</th><th>เป้าหมาย</th><th class="text-right">ช่วงแคลอรี่</th><th class="text-right">P / C / F (g)</th><th class="text-right">น้ำ (ml)</th></tr></thead>
                 <tbody>${state.nutritionGoals.slice().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom)).map((g) => `
-                  <tr><td><b>${g.effectiveFrom}</b></td><td>${g.goalType}</td><td class="text-right">${g.calories} kcal</td><td class="text-right">${g.protein} / ${g.carbs} / ${g.fat}</td><td class="text-right">${g.waterMl ?? "—"}</td></tr>
+                  <tr><td><b>${g.effectiveFrom}</b></td><td>${g.goalType}</td><td class="text-right"><b>${formatCalorieTarget(g)} kcal</b></td><td class="text-right">${g.protein} / ${g.carbs} / ${g.fat}</td><td class="text-right">${g.waterMl ?? "—"}</td></tr>
                 `).join("")}</tbody>
               </table></div>`}
           </div>
         </div>`;
     } else {
-      // Daily Diary with Searchable Picker + Instant Macro Preview + Copy Yesterday
+      // TAB 1: DAILY FOOD LOG (Smart Search, Raw/Cooked Guard, Duplicate Check, Inline Edit)
       const { logs, agg, waterMl } = dayNutrition(ui.selectedDate);
       const goal = activeNutritionGoalFor(ui.selectedDate);
       const dq = ui.diarySearch.trim().toLowerCase();
       const pickFoods = foods.filter((f) => {
         const mFav = !ui.diaryFavOnly || isFavFood(f.id);
-        const mCat = ui.diaryCat === "all" || (f.cat || "meat") === ui.diaryCat;
+        const mCat = ui.diaryCat === "all" || normalizeFoodCategory(f.cat) === ui.diaryCat;
         const mQ = !dq || f.name.toLowerCase().includes(dq) || (f.brand || "").toLowerCase().includes(dq);
         return mFav && mCat && mQ;
       });
       const preview = getPickedPreview(foods);
+      const freqFoods = getFrequentFoods(foods, 5);
+      const missingCountTotal = (agg.missing.calories || 0) + (agg.missing.protein || 0) + (agg.missing.carbs || 0) + (agg.missing.fat || 0);
 
       content = `
         <div class="stack">
@@ -1113,25 +1448,34 @@
           </div>
 
           <div class="grid grid-4">
+            <div class="card card-hover">
+              <div class="row-between"><span class="card-sub" style="margin:0">แคลอรี่ (Calories)</span>${agg.missing.calories > 0 ? `<span class="badge badge-warn">${agg.missing.calories} N/A</span>` : ""}</div>
+              <div class="kpi-val" style="font-size:20px">${C.fmt(agg.totals.calories, 0, "0")} <span class="kpi-unit">/ ${formatCalorieTarget(goal)} kcal</span></div>
+              ${goal ? progressBar(agg.totals.calories, goal.caloriesMax ?? goal.calories, "#10b981") + `<div class="card-sub" style="margin:6px 0 0">${remainingCaloriesSummary(agg.totals.calories, goal)}</div>` : ""}
+            </div>
             ${[
-              ["แคลอรี่", agg.totals.calories, goal?.calories, "kcal", "#10b981", 0, agg.missing.calories],
-              ["โปรตีน", agg.totals.protein, goal?.protein, "g", "#38bdf8", 1, agg.missing.protein],
-              ["คาร์บ", agg.totals.carbs, goal?.carbs, "g", "#f59e0b", 1, agg.missing.carbs],
-              ["ไขมัน", agg.totals.fat, goal?.fat, "g", "#a78bfa", 1, agg.missing.fat]
+              ["โปรตีน (Protein)", agg.totals.protein, goal?.protein, "g", "#38bdf8", 1, agg.missing.protein],
+              ["คาร์บ (Carbs)", agg.totals.carbs, goal?.carbs, "g", "#f59e0b", 1, agg.missing.carbs],
+              ["ไขมัน (Fat)", agg.totals.fat, goal?.fat, "g", "#a78bfa", 1, agg.missing.fat]
             ].map(([lbl, val, tgt, u, col, dec, miss]) => `
               <div class="card card-hover">
                 <div class="row-between"><span class="card-sub" style="margin:0">${lbl}</span>${miss > 0 ? `<span class="badge badge-warn">${miss} N/A</span>` : ""}</div>
-                <div class="kpi-val" style="font-size:21px">${C.fmt(val, dec, "0")} <span class="kpi-unit">/ ${tgt != null ? C.fmt(tgt, dec) : "—"} ${u}</span></div>
+                <div class="kpi-val" style="font-size:20px">${C.fmt(val, dec, "0")} <span class="kpi-unit">/ ${tgt != null ? C.fmt(tgt, dec) : "—"} ${u}</span></div>
                 ${tgt != null ? progressBar(val, tgt, col) + `<div class="card-sub" style="margin:6px 0 0">${tgt - (val || 0) >= 0 ? `เหลือ ${C.fmt(tgt - (val || 0), dec)} ${u}` : `เกิน ${C.fmt(Math.abs(tgt - (val || 0)), dec)} ${u}`}</div>` : ""}
               </div>`).join("")}
           </div>
 
+          ${missingCountTotal > 0 ? `
+            <div class="alert alert-warn">
+              ⚠️ มีรายการอาหารบางรายการในวันนี้ที่ยังไม่มีข้อมูลสารอาหารครบ (N/A) — ระบบไม่แปลงค่าที่ไม่ทราบเป็น 0 อัตโนมัติ กรุณากดแก้ไขฉลากในหน้า Food Database
+            </div>` : ""}
+
           <div class="card stack" style="gap:8px;font-size:12.5px">
             <div class="row-between">
-              <span>ใยอาหาร: <b>${C.fmt(agg.totals.fiber, 1, "N/A")} g</b></span>
+              <span>ใยอาหาร (Fiber): <b>${C.fmt(agg.totals.fiber, 1, "N/A")} g</b>${goal?.fiber ? ` / ${goal.fiber}g` : ""}</span>
               <span>น้ำตาล: <b>${C.fmt(agg.totals.sugar, 1, "N/A")} g</b></span>
               <span>โซเดียม: <b>${C.fmt(agg.totals.sodium, 0, "N/A")} mg</b></span>
-              <span>น้ำดื่มวันที่ ${ui.selectedDate}: <b style="color:var(--info)">${C.fmt(C.dispWater(waterMl, state.settings.waterUnit), 0)} ${state.settings.waterUnit}</b></span>
+              <span>น้ำดื่มวันนี้: <b style="color:var(--info)">${C.fmt(C.dispWater(waterMl, state.settings.waterUnit), 0)} ${state.settings.waterUnit}</b></span>
             </div>
             ${(() => {
               const dayWater = state.waterLogs.filter((w) => w.date === ui.selectedDate);
@@ -1143,37 +1487,67 @@
             })()}
           </div>
 
-          <!-- Searchable Quick-Add Food Panel -->
+          <!-- Smart Search & Quick-Add Food Panel -->
           <div class="card stack" style="gap:12px">
             <div class="row-between">
-              <div class="card-title" style="margin:0">🔎 ค้นหาและบันทึกอาหาร (คำนวณมาโครสดทันที)</div>
-              <button class="btn btn-sm ${ui.diaryFavOnly ? "btn-primary" : "btn-outline"}" id="diary-fav-toggle">⭐ เฉพาะรายการโปรด</button>
+              <div class="card-title" style="margin:0">🔎 Quick Add &amp; ค้นหาอาหารแบบ Real-time</div>
+              <button class="btn btn-sm ${ui.diaryFavOnly ? "btn-primary" : "btn-outline"}" id="diary-fav-toggle">⭐ เฉพาะรายการโปรด (${favFoods.length})</button>
             </div>
+
+            <div class="row" style="gap:6px">
+              <span style="font-size:11.5px;color:var(--muted)">⚡ ใช้บ่อย/ด่วน:</span>
+              <button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-pick="food:fd_soy_pro:2:serving">Soy Protein 2 scoops</button>
+              <button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-pick="food:fd_chk_raw:150:g">อกไก่ดิบ 150g</button>
+              <button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-pick="food:fd_rice_ckd:250:g">ข้าวสุก 250g</button>
+              <button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-pick="food:fd_tilapia_raw:150:g">ปลานิลดิบ 150g</button>
+              ${freqFoods.filter((x) => !["fd_soy_pro", "fd_chk_raw", "fd_rice_ckd", "fd_tilapia_raw"].includes(x.food.id)).slice(0, 3).map(({ food: ff }) =>
+                `<button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-pick="food:${ff.id}:${ff.servingUnit === "g" ? 100 : 1}:${ff.servingUnit === "g" ? "g" : "serving"}">${esc(ff.name.split(" — ")[0].slice(0, 22))}</button>`
+              ).join("")}
+            </div>
+
             <div class="row">
-              <input id="diary-food-search" value="${esc(ui.diarySearch)}" placeholder="พิมพ์ค้นหา เช่น สันในไก่ดิบ, ปลานิลแล่, ไก่สับ, ไข่เบอร์ 0, เบอร์ 1, เบอร์ 2..." style="flex:2;min-width:220px" />
-              <select id="diary-cat-filter" style="flex:1;min-width:140px">${REF.foodCategories.map((c) => `<option value="${c.id}" ${ui.diaryCat === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+              <input id="diary-food-search" value="${esc(ui.diarySearch)}" placeholder="ค้นหาไทย/อังกฤษ/แบรนด์ เช่น Soy Protein, อกไก่ดิบ, ข้าวสุก, ปลานิล, ROZA..." style="flex:2;min-width:220px" />
+              <select id="diary-cat-filter" style="flex:1;min-width:155px">${REF.foodCategories.map((c) => `<option value="${c.id}" ${ui.diaryCat === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
             </div>
 
             <div class="food-picker-list">
               ${state.recipes.filter((r) => !dq || r.name.toLowerCase().includes(dq)).map((r) => {
                 const key = `recipe:${r.id}`;
                 return `<div class="food-pick-item ${ui.pickedItemKey === key ? "selected" : ""}" data-pick-item="${key}">
-                  <div><b>🍲 ${esc(r.name)}</b> <span class="badge badge-cooked">RECIPE</span></div>
+                  <div><b>🍲 ${esc(r.name)}</b> <span class="badge badge-cooked">SAVED MEAL</span></div>
                   <span style="color:var(--muted)">${r.servings} เสิร์ฟ</span>
                 </div>`;
               }).join("")}
               ${pickFoods.map((f) => {
                 const key = `food:${f.id}`;
+                const qInfo = foodQualityInfo(f);
                 return `<div class="food-pick-item ${ui.pickedItemKey === key ? "selected" : ""}" data-pick-item="${key}">
                   <div>
                     <span data-inline-fav="${f.id}" style="margin-right:4px;cursor:pointer">${isFavFood(f.id) ? "⭐" : "☆"}</span>
                     <b>${esc(f.name)}</b>
                     <span class="badge ${f.state === "raw" ? "badge-raw" : f.state === "cooked" ? "badge-cooked" : f.state === "restaurant" ? "badge-warn" : ""}" style="margin-left:4px">${f.state.toUpperCase()}</span>
+                    ${qInfo.missing ? `<span class="badge badge-danger" style="margin-left:4px">Needs Data</span>` : ""}
                   </div>
-                  <span style="color:var(--muted);white-space:nowrap">${C.fmt(f.calories, 0, "N/A")} kcal · P ${C.fmt(f.protein, 1)}g / ${f.servingSize}${esc(f.servingUnit)}</span>
+                  <span style="color:var(--muted);white-space:nowrap">${C.fmt(f.calories, 0, "N/A")} kcal · P ${C.fmt(f.protein, 1, "N/A")}g / ${f.servingSize}${esc(f.servingUnit)}</span>
                 </div>`;
               }).join("")}
             </div>
+
+            ${preview?.kind === "food" && preview.needsNutritionData ? `
+              <div class="alert alert-warn row-between">
+                <span>⚠️ <b>${esc(preview.name)}</b> ยังไม่มีข้อมูลโภชนาการจากฉลากจริง (Needs Nutrition Data) — กรุณากรอกค่าตามฉลากก่อนบันทึก</span>
+                <button type="button" class="btn btn-primary btn-sm" data-edit-food="${preview.food.id}">✏️ กรอกข้อมูลฉลากเลย</button>
+              </div>` : ""}
+
+            ${preview?.kind === "food" && (preview.state === "raw" || preview.state === "cooked") ? `
+              <div class="alert row-between" style="padding:9px 12px;font-size:12px">
+                <span>
+                  ⚖️ กำลังคำนวณจาก <b>${preview.state === "raw" ? "น้ำหนักดิบ (Raw Weight)" : "น้ำหนักสุก (Cooked Weight)"}</b>
+                  ${preview.state === "raw" ? " — ห้ามใส่น้ำหนักหลังปรุงสุกในรายการนี้" : " — ห้ามใส่น้ำหนักดิบในรายการนี้"}
+                  ${!preview.pairFood ? " (รายการนี้ยังไม่มีคู่ดิบ/สุกแยกในคลัง)" : ""}
+                </span>
+                ${preview.pairFood ? `<button type="button" class="btn btn-outline btn-sm" data-switch-pair="${preview.pairFood.id}">สลับเป็น ${preview.pairFood.state === "cooked" ? "แบบสุก (Cooked)" : "แบบดิบ (Raw)"}</button>` : ""}
+              </div>` : ""}
 
             <form id="log-food-form" class="stack" style="gap:10px;background:var(--surface-alt);padding:12px;border-radius:12px">
               <div class="grid grid-4" style="gap:8px;align-items:end">
@@ -1189,12 +1563,15 @@
                     <option value="serving" ${ui.diaryUnit === "serving" ? "selected" : ""}>หน่วยเสิร์ฟ (${esc(preview?.servingUnit || "serving")})</option>
                   </select>
                 </div>
-                <button class="btn btn-primary" type="submit">+ บันทึกเข้ามื้อ</button>
+                <button class="btn btn-primary" type="submit" ${preview?.needsNutritionData ? "disabled" : ""}>+ บันทึกเข้ามื้อ</button>
               </div>
               <div class="row-between">
                 <div class="row" style="gap:5px">
                   <span style="font-size:11px;color:var(--muted)">ปุ่มลัด:</span>
-                  ${[["1 เสิร์ฟ/ฟอง", 1, "serving"], ["2 เสิร์ฟ/ฟอง", 2, "serving"], ["100g", 100, "g"], ["150g", 150, "g"], ["200g", 200, "g"], ["250g", 250, "g"]].map(([lbl, q, u]) =>
+                  ${(preview?.servingUnit === "scoop"
+                    ? [["1 scoop", 1, "serving"], ["2 scoops", 2, "serving"], ["1.5 scoops", 1.5, "serving"]]
+                    : [["1 เสิร์ฟ", 1, "serving"], ["2 เสิร์ฟ", 2, "serving"], ["100g", 100, "g"], ["150g", 150, "g"], ["200g", 200, "g"], ["250g", 250, "g"]]
+                  ).map(([lbl, q, u]) =>
                     `<button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-qty="${q}:${u}">${lbl}</button>`
                   ).join("")}
                 </div>
@@ -1209,6 +1586,7 @@
             </form>
           </div>
 
+          <!-- Meal Breakdown with Inline Edit & Delete -->
           ${state.meals.map((meal) => {
             const mLogs = logs.filter((l) => l.meal === meal);
             const mAgg = C.sumNutrients(mLogs.map((l) => l.snapshot));
@@ -1217,10 +1595,22 @@
                 <b>${esc(meal)}</b>
                 <span class="card-sub" style="margin:0">${C.fmt(mAgg.totals.calories, 0, "0")} kcal · P ${C.fmt(mAgg.totals.protein, 1, "0")}g · C ${C.fmt(mAgg.totals.carbs, 1, "0")}g · F ${C.fmt(mAgg.totals.fat, 1, "0")}g</span>
               </div>
-              ${mLogs.length === 0 ? `<div class="card-sub" style="margin:0">ยังไม่มีรายการในมื้อนี้</div>` : mLogs.map((l) => `
-                <div class="row-between" style="padding:8px 0;border-top:1px solid var(--border);font-size:12.5px">
+              ${mLogs.length === 0 ? `<div class="card-sub" style="margin:0">ยังไม่มีรายการในมื้อนี้</div>` : mLogs.map((l) => {
+                if (ui.editingLogId === l.id) {
+                  return `<form class="edit-flog-form row" data-edit-flog-id="${l.id}" style="padding:8px 0;border-top:1px solid var(--border);gap:8px">
+                    <b style="min-width:140px;font-size:12.5px">${esc(l.foodName)}</b>
+                    <select name="meal" style="width:165px">${state.meals.map((mOpt) => `<option value="${esc(mOpt)}" ${l.meal === mOpt ? "selected" : ""}>${esc(mOpt)}</option>`).join("")}</select>
+                    <input type="number" step="any" min="0.1" name="qty" value="${l.qty}" style="width:85px" required />
+                    <span style="font-size:12px;color:var(--muted)">${esc(l.unit)}</span>
+                    <button type="submit" class="btn btn-primary btn-sm">บันทึก</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="cancel-edit-flog">ยกเลิก</button>
+                  </form>`;
+                }
+                return `<div class="row-between" style="padding:8px 0;border-top:1px solid var(--border);font-size:12.5px">
                   <div>
-                    <b>${esc(l.foodName)}</b> <span class="badge ${l.foodState === "raw" ? "badge-raw" : l.foodState === "cooked" ? "badge-cooked" : ""}">${l.foodState.toUpperCase()}</span>
+                    <b>${esc(l.foodName)}</b>
+                    <span class="badge ${l.foodState === "raw" ? "badge-raw" : l.foodState === "cooked" ? "badge-cooked" : ""}">${l.foodState.toUpperCase()}</span>
+                    ${l.sourceLabel ? `<span class="badge">${esc(l.sourceLabel)}</span>` : ""}
                     <div class="card-sub" style="margin:0">${l.qty} ${esc(l.unit)}</div>
                   </div>
                   <div class="row">
@@ -1228,9 +1618,11 @@
                       <b>${C.fmt(l.snapshot.calories, 0, "N/A")} kcal</b>
                       <div class="card-sub" style="margin:0">P ${C.fmt(l.snapshot.protein, 1, "N/A")} · C ${C.fmt(l.snapshot.carbs, 1, "N/A")} · F ${C.fmt(l.snapshot.fat, 1, "N/A")}</div>
                     </div>
-                    <button class="btn btn-ghost btn-sm" data-del-flog="${l.id}" style="color:var(--danger)">×</button>
+                    <button class="btn btn-ghost btn-sm" data-start-edit-flog="${l.id}" title="แก้ไขปริมาณ/มื้อ">✏️</button>
+                    <button class="btn btn-ghost btn-sm" data-del-flog="${l.id}" style="color:var(--danger)" title="ลบรายการ">×</button>
                   </div>
-                </div>`).join("")}
+                </div>`;
+              }).join("")}
             </div>`;
           }).join("")}
 
@@ -1246,14 +1638,15 @@
         <div class="page-header">
           <div>
             <h1 class="page-title">โภชนาการ (Nutrition)</h1>
-            <p class="page-sub">คลังอาหารไทย+USDA ${foods.length} รายการ (สันในไก่ดิบ, ปลานิลแล่, ไก่สับ, ไข่เบอร์ 0/1/2) แยกดิบ-สุกชัดเจน</p>
+            <p class="page-sub">คลังอาหารส่วนตัว ${foods.length} รายการ (10 หมวด · แยกดิบ/สุกชัดเจน · Snapshot ปลอดภัยต่อข้อมูลย้อนหลัง)</p>
           </div>
         </div>
         <div class="tabs">
-          <button class="tab-btn ${ui.nutritionTab === "diary" ? "active" : ""}" data-ntab="diary">บันทึกประจำวัน</button>
-          <button class="tab-btn ${ui.nutritionTab === "foods" ? "active" : ""}" data-ntab="foods">คลังอาหาร (${foods.length})</button>
-          <button class="tab-btn ${ui.nutritionTab === "recipes" ? "active" : ""}" data-ntab="recipes">สูตรอาหาร (${state.recipes.length})</button>
-          <button class="tab-btn ${ui.nutritionTab === "goals" ? "active" : ""}" data-ntab="goals">เป้าหมาย &amp; TDEE</button>
+          <button class="tab-btn ${activeTab === "diary" ? "active" : ""}" data-ntab="diary">📝 Food Log</button>
+          <button class="tab-btn ${activeTab === "foods" ? "active" : ""}" data-ntab="foods">🗂️ Food Database (${foods.length})</button>
+          <button class="tab-btn ${activeTab === "favorites" ? "active" : ""}" data-ntab="favorites">⭐ Favorites (${favFoods.length})</button>
+          <button class="tab-btn ${activeTab === "recipes" ? "active" : ""}" data-ntab="recipes">🍲 Saved Meals (${state.recipes.length})</button>
+          <button class="tab-btn ${activeTab === "analytics" ? "active" : ""}" data-ntab="analytics">📊 Nutrition Analytics</button>
         </div>
         ${content}
       </div>`;
@@ -1738,7 +2131,9 @@
             <div class="card-title">ตั้งค่าหน่วยวัดและระบบ</div>
             <form id="settings-form" class="grid grid-3" style="gap:10px;margin-top:10px">
               <div class="field"><label>ชื่อผู้ใช้</label><input id="s-name" value="${esc(s.displayName)}" /></div>
-              <div class="field"><label>ส่วนสูง (cm)</label><input type="number" id="s-ht" value="${s.heightCm ?? ""}" placeholder="เช่น 175" /></div>
+              <div class="field"><label>อายุ (ปี)</label><input type="number" id="s-age" value="${s.age ?? 18}" min="10" max="110" /></div>
+              <div class="field"><label>ส่วนสูง (cm)</label><input type="number" id="s-ht" value="${s.heightCm ?? 175}" placeholder="เช่น 175" /></div>
+              <div class="field"><label>น้ำหนักตั้งต้น (kg)</label><input type="number" step="0.1" id="s-wt" value="${s.defaultWeightKg ?? 83}" placeholder="เช่น 83" /></div>
               <div class="field"><label>หน่วยน้ำหนัก</label><select id="s-wu"><option value="kg" ${s.weightUnit === "kg" ? "selected" : ""}>กิโลกรัม (kg)</option><option value="lb" ${s.weightUnit === "lb" ? "selected" : ""}>ปอนด์ (lb)</option></select></div>
               <div class="field"><label>หน่วยความยาว</label><select id="s-lu"><option value="cm" ${s.lengthUnit === "cm" ? "selected" : ""}>เซนติเมตร (cm)</option><option value="in" ${s.lengthUnit === "in" ? "selected" : ""}>นิ้ว (in)</option></select></div>
               <div class="field"><label>หน่วยน้ำดื่ม</label><select id="s-water"><option value="ml" ${s.waterUnit === "ml" ? "selected" : ""}>มิลลิลิตร (ml)</option><option value="oz" ${s.waterUnit === "oz" ? "selected" : ""}>ออนซ์ (oz)</option></select></div>
@@ -2084,7 +2479,11 @@
     });
 
     // Nutrition Tabs & Searchable Diary Picker
-    root.querySelectorAll("[data-ntab]").forEach((b) => b.addEventListener("click", () => { ui.nutritionTab = b.dataset.ntab; render(); }));
+    root.querySelectorAll("[data-ntab]").forEach((b) => b.addEventListener("click", () => {
+      ui.nutritionTab = b.dataset.ntab;
+      ui.editingLogId = null;
+      render();
+    }));
     document.getElementById("nutr-prev-day")?.addEventListener("click", () => { ui.selectedDate = C.addDays(ui.selectedDate, -1); render(); });
     document.getElementById("nutr-next-day")?.addEventListener("click", () => { ui.selectedDate = C.addDays(ui.selectedDate, 1); render(); });
     document.getElementById("nutr-date-picker")?.addEventListener("change", (e) => { ui.selectedDate = e.target.value; render(); });
@@ -2114,6 +2513,23 @@
     document.getElementById("diary-cat-filter")?.addEventListener("change", (e) => { ui.diaryCat = e.target.value; render(); });
     document.getElementById("diary-fav-toggle")?.addEventListener("click", () => { ui.diaryFavOnly = !ui.diaryFavOnly; render(); });
 
+    root.querySelectorAll("[data-quick-pick]").forEach((b) => b.addEventListener("click", () => {
+      const [kind, fid, q, u] = b.dataset.quickPick.split(":");
+      ui.pickedItemKey = `${kind}:${fid}`;
+      ui.diaryQty = Number(q);
+      ui.diaryUnit = u;
+      render();
+    }));
+
+    root.querySelectorAll("[data-switch-pair]").forEach((b) => b.addEventListener("click", () => {
+      const pairId = b.dataset.switchPair;
+      const pairFood = allFoods().find((x) => x.id === pairId);
+      if (!pairFood) return;
+      ui.pickedItemKey = `food:${pairFood.id}`;
+      render();
+      toast(`🔄 สลับเป็น ${pairFood.name} แล้ว`);
+    }));
+
     root.querySelectorAll("[data-pick-item]").forEach((el) => el.addEventListener("click", (e) => {
       if (e.target.dataset.inlineFav) return;
       const key = el.dataset.pickItem;
@@ -2123,7 +2539,7 @@
         const f = allFoods().find((x) => x.id === id);
         if (f) {
           if (f.servingUnit === "g") { ui.diaryUnit = "g"; ui.diaryQty = f.servingSize; }
-          else { ui.diaryUnit = "serving"; ui.diaryQty = 1; }
+          else { ui.diaryUnit = "serving"; ui.diaryQty = f.id === "fd_soy_pro" ? 2 : 1; }
         }
       } else {
         ui.diaryUnit = "serving"; ui.diaryQty = 1;
@@ -2164,11 +2580,22 @@
         if (kind === "food") {
           const food = foods.find((f) => f.id === id);
           if (!food) throw new Error("กรุณาเลือกรายการอาหารก่อน");
+          if (foodQualityInfo(food).missing) {
+            throw new Error("อาหารรายการนี้ยังไม่มีข้อมูลโภชนาการ (Needs Nutrition Data) กรุณากดแก้ไขเพื่อกรอกค่าจากฉลากก่อน");
+          }
           const scaled = C.scaleFood(food, qty, unit);
           const displayUnit = unit === "serving" ? food.servingUnit : unit;
+          const candidate = { date: ui.selectedDate, meal, foodName: food.name, qty, unit: displayUnit };
+          if (C.detectDuplicateFoodLog(state.foodLogs, candidate)) {
+            if (!confirm(`พบรายการ "${food.name} (${qty} ${displayUnit})" ในมื้อ ${meal} วันนี้แล้ว — ต้องการบันทึกซ้ำใช่หรือไม่?`)) return;
+          }
           state.foodLogs.push({
             id: uid("fl"), date: ui.selectedDate, meal, qty, unit: displayUnit,
-            foodName: food.name, foodState: food.state, snapshot: scaled.nutrients
+            rawUnit: unit, foodId: food.id,
+            foodName: food.name, foodState: food.state,
+            sourceLabel: foodQualityInfo(food).label,
+            loggedAt: new Date().toISOString(),
+            snapshot: scaled.nutrients
           });
           toast(`🥗 บันทึก ${food.name} (${qty} ${displayUnit}) แล้ว`);
         } else {
@@ -2180,11 +2607,19 @@
           if (!base) throw new Error("สูตรนี้ไม่มีน้ำหนักกรัม กรุณาบันทึกเป็น serving");
           const snap = {};
           for (const k of Object.keys(base)) snap[k] = base[k] == null ? null : base[k] * mult;
+          const candidate = { date: ui.selectedDate, meal, foodName: rec.name, qty, unit };
+          if (C.detectDuplicateFoodLog(state.foodLogs, candidate)) {
+            if (!confirm(`พบเมนู "${rec.name}" ปริมาณเดียวกันในมื้อนี้แล้ว — ต้องการบันทึกซ้ำใช่หรือไม่?`)) return;
+          }
           state.foodLogs.push({
             id: uid("fl"), date: ui.selectedDate, meal, qty, unit,
-            foodName: rec.name, foodState: "homemade", snapshot: snap
+            rawUnit: unit, recipeId: rec.id,
+            foodName: rec.name, foodState: "homemade",
+            sourceLabel: "Saved Meal",
+            loggedAt: new Date().toISOString(),
+            snapshot: snap
           });
-          toast(`🍲 บันทึกสูตร ${rec.name} แล้ว`);
+          toast(`🍲 บันทึกเมนู ${rec.name} แล้ว`);
         }
         save(); render();
       } catch (err) {
@@ -2192,9 +2627,38 @@
       }
     });
 
+    // Inline Edit & Delete Food Log Items
+    root.querySelectorAll("[data-start-edit-flog]").forEach((b) => b.addEventListener("click", () => {
+      ui.editingLogId = b.dataset.startEditFlog;
+      render();
+    }));
+    document.getElementById("cancel-edit-flog")?.addEventListener("click", () => {
+      ui.editingLogId = null; render();
+    });
+    root.querySelectorAll(".edit-flog-form").forEach((f) => f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const logId = f.dataset.editFlogId;
+      const log = state.foodLogs.find((x) => x.id === logId);
+      if (!log) return;
+      const newQty = Number(f.elements.qty.value);
+      const newMeal = f.elements.meal.value;
+      if (!Number.isFinite(newQty) || newQty <= 0) return alert("กรุณาใส่ปริมาณมากกว่า 0");
+      const ratio = log.qty > 0 ? newQty / log.qty : 1;
+      const newSnap = {};
+      for (const k of Object.keys(log.snapshot || {})) {
+        newSnap[k] = log.snapshot[k] == null ? null : log.snapshot[k] * ratio;
+      }
+      log.qty = newQty;
+      log.meal = newMeal;
+      log.snapshot = newSnap;
+      log.updatedAt = new Date().toISOString();
+      ui.editingLogId = null;
+      save(); render(); toast("✓ แก้ไขรายการอาหารเรียบร้อยแล้ว");
+    }));
+
     root.querySelectorAll("[data-del-flog]").forEach((b) => b.addEventListener("click", () => {
       state.foodLogs = state.foodLogs.filter((l) => l.id !== b.dataset.delFlog);
-      save(); render();
+      save(); render(); toast("ลบรายการอาหารแล้ว");
     }));
 
     document.getElementById("add-meal-cat-form")?.addEventListener("submit", (e) => {
@@ -2205,7 +2669,53 @@
       save(); render(); toast(`✓ เพิ่มมื้อ "${name}" แล้ว`);
     });
 
-    // Food DB search & create
+    // Favorites Quick Add & Jump to Log
+    document.getElementById("fav-quick-meal")?.addEventListener("change", (e) => { ui.favQuickMeal = e.target.value; });
+    root.querySelectorAll("[data-fav-quick-add]").forEach((b) => b.addEventListener("click", () => {
+      const [fid, unit] = b.dataset.favQuickAdd.split(":");
+      const food = allFoods().find((x) => x.id === fid);
+      if (!food) return;
+      if (foodQualityInfo(food).missing) {
+        ui.editingFoodId = food.id;
+        ui.nutritionTab = "foods";
+        render();
+        return toast("⚠️ กรุณากรอกข้อมูลจากฉลากก่อนบันทึก", false);
+      }
+      const qtyInput = document.getElementById(`fav-qty-${fid}`);
+      const qty = Number(qtyInput?.value) || 1;
+      try {
+        const scaled = C.scaleFood(food, qty, unit);
+        const displayUnit = unit === "serving" ? food.servingUnit : unit;
+        const meal = ui.favQuickMeal || state.meals[0];
+        const candidate = { date: ui.selectedDate, meal, foodName: food.name, qty, unit: displayUnit };
+        if (C.detectDuplicateFoodLog(state.foodLogs, candidate)) {
+          if (!confirm(`พบ "${food.name} (${qty} ${displayUnit})" ในมื้อ ${meal} แล้ว — ต้องการบันทึกซ้ำหรือไม่?`)) return;
+        }
+        state.foodLogs.push({
+          id: uid("fl"), date: ui.selectedDate, meal, qty, unit: displayUnit,
+          rawUnit: unit, foodId: food.id, foodName: food.name, foodState: food.state,
+          sourceLabel: foodQualityInfo(food).label,
+          loggedAt: new Date().toISOString(),
+          snapshot: scaled.nutrients
+        });
+        save(); render(); toast(`⚡ บันทึก ${food.name} (${qty} ${displayUnit}) เข้า ${meal} แล้ว`);
+      } catch (err) {
+        alert(err.message);
+      }
+    }));
+
+    root.querySelectorAll("[data-jump-log]").forEach((b) => b.addEventListener("click", () => {
+      const fid = b.dataset.jumpLog;
+      const food = allFoods().find((x) => x.id === fid);
+      if (!food) return;
+      ui.pickedItemKey = `food:${food.id}`;
+      ui.diaryUnit = food.servingUnit === "g" ? "g" : "serving";
+      ui.diaryQty = food.id === "fd_soy_pro" ? 2 : food.servingUnit === "g" ? food.servingSize : 1;
+      ui.nutritionTab = "diary";
+      render();
+    }));
+
+    // Food DB search, filter, create & edit (including reference food overrides)
     const fdbSearch = document.getElementById("food-db-search");
     fdbSearch?.addEventListener("input", (e) => {
       const pos = e.target.selectionStart;
@@ -2215,6 +2725,25 @@
     });
     document.getElementById("food-db-cat")?.addEventListener("change", (e) => { ui.foodCat = e.target.value; render(); });
     document.getElementById("food-db-state")?.addEventListener("change", (e) => { ui.foodStateFilter = e.target.value; render(); });
+    document.getElementById("food-needs-data-toggle")?.addEventListener("click", () => { ui.foodNeedsDataOnly = !ui.foodNeedsDataOnly; render(); });
+
+    root.querySelectorAll("[data-edit-food]").forEach((b) => b.addEventListener("click", () => {
+      ui.editingFoodId = b.dataset.editFood;
+      ui.nutritionTab = "foods";
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }));
+    document.getElementById("cancel-edit-food-btn")?.addEventListener("click", () => {
+      ui.editingFoodId = null; render();
+    });
+    document.getElementById("reset-food-override-btn")?.addEventListener("click", (e) => {
+      const fid = e.target.dataset.foodId;
+      if (state.foodOverrides && state.foodOverrides[fid]) {
+        delete state.foodOverrides[fid];
+        ui.editingFoodId = null;
+        save(); render(); toast("↩️ รีเซ็ตข้อมูลอาหารกลับเป็นค่าเริ่มต้นแล้ว");
+      }
+    });
 
     document.getElementById("add-food-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -2222,8 +2751,10 @@
       const sz = Number(document.getElementById("fd-size").value);
       const u = document.getElementById("fd-unit").value.trim();
       const gps = pOpt("fd-gps") || (u.toLowerCase() === "g" ? sz : null);
-      state.customFoods.push({
-        id: uid("fd"),
+      const cal = pOpt("fd-cal"), pro = pOpt("fd-pro"), carb = pOpt("fd-carb"), fat = pOpt("fd-fat");
+      const nowIso = new Date().toISOString();
+      const hasAnyMacro = cal !== null || pro !== null || carb !== null || fat !== null;
+      const fields = {
         cat: document.getElementById("fd-cat").value,
         name: document.getElementById("fd-name").value.trim(),
         brand: document.getElementById("fd-brand")?.value.trim() || "",
@@ -2232,14 +2763,56 @@
         servingSize: sz,
         servingUnit: u,
         gramsPerServing: gps,
-        calories: pOpt("fd-cal"), protein: pOpt("fd-pro"), carbs: pOpt("fd-carb"), fat: pOpt("fd-fat"),
-        fiber: pOpt("fd-fib"), sugar: pOpt("fd-sug"), sodium: pOpt("fd-sod"), cholesterol: null, isRef: false
-      });
-      save(); render(); toast("✓ เพิ่มรายการอาหารใหม่เข้าคลังแล้ว");
+        calories: cal, protein: pro, carbs: carb, fat: fat,
+        fiber: pOpt("fd-fib"), sugar: pOpt("fd-sug"), sodium: pOpt("fd-sod"),
+        needsNutritionData: !hasAnyMacro,
+        updatedAt: nowIso
+      };
+
+      if (ui.editingFoodId) {
+        const isCustom = state.customFoods.some((f) => f.id === ui.editingFoodId);
+        if (isCustom) {
+          state.customFoods = state.customFoods.map((f) => (f.id === ui.editingFoodId ? { ...f, ...fields } : f));
+        } else {
+          if (!state.foodOverrides) state.foodOverrides = {};
+          state.foodOverrides[ui.editingFoodId] = fields;
+        }
+        ui.editingFoodId = null;
+        save(); render(); toast("💾 บันทึกการแก้ไขข้อมูลอาหารแล้ว (ประวัติเก่าไม่ถูกเปลี่ยนแปลง)");
+      } else {
+        state.customFoods.push({
+          id: uid("fd"),
+          ...fields,
+          cholesterol: null,
+          createdAt: nowIso,
+          isRef: false
+        });
+        save(); render(); toast("✓ เพิ่มรายการอาหารใหม่เข้าคลังแล้ว");
+      }
     });
 
-    // Recipe Builder
+    // Saved Meals & Recipe Builder
+    root.querySelectorAll("[data-add-starter-rec]").forEach((b) => b.addEventListener("click", () => {
+      const sr = REF.starterRecipes[Number(b.dataset.addStarterRec)];
+      if (!sr) return;
+      state.recipes.push({
+        id: uid("rec"),
+        name: sr.name,
+        servings: sr.servings,
+        finalCookedWeightG: sr.finalCookedWeightG,
+        ingredients: sr.ingredients.map((i) => ({ ...i })),
+        createdAt: new Date().toISOString()
+      });
+      save(); render(); toast(`🍲 เพิ่มเมนู "${sr.name.split(" (")[0]}" เข้า Saved Meals แล้ว`);
+    }));
+    document.getElementById("rec-name")?.addEventListener("input", (e) => { ui.recDraftName = e.target.value; });
+    document.getElementById("rec-servings")?.addEventListener("change", (e) => { ui.recDraftServings = Number(e.target.value) || 1; render(); });
+    document.getElementById("rec-cooked-w")?.addEventListener("change", (e) => { ui.recDraftCookedW = e.target.value; render(); });
+
     document.getElementById("rec-add-ing-btn")?.addEventListener("click", () => {
+      ui.recDraftName = document.getElementById("rec-name")?.value || ui.recDraftName;
+      ui.recDraftServings = Number(document.getElementById("rec-servings")?.value) || 1;
+      ui.recDraftCookedW = document.getElementById("rec-cooked-w")?.value || "";
       ui.draftRecipeIngs.push({
         foodId: document.getElementById("rec-ing-food").value,
         qty: Number(document.getElementById("rec-ing-qty").value) || 100,
@@ -2251,24 +2824,75 @@
       ui.draftRecipeIngs.splice(Number(b.dataset.remIng), 1); render();
     }));
     document.getElementById("save-recipe-btn")?.addEventListener("click", () => {
-      const name = document.getElementById("rec-name").value.trim();
-      if (!name) return alert("กรุณาใส่ชื่อสูตรอาหาร");
+      const name = (document.getElementById("rec-name")?.value || ui.recDraftName).trim();
+      if (!name) return alert("กรุณาใส่ชื่อเมนู / สูตรอาหาร");
       state.recipes.push({
         id: uid("rec"),
         name,
-        servings: Number(document.getElementById("rec-servings").value) || 1,
-        finalCookedWeightG: Number(document.getElementById("rec-cooked-w").value) || null,
-        ingredients: [...ui.draftRecipeIngs]
+        servings: Number(document.getElementById("rec-servings")?.value) || 1,
+        finalCookedWeightG: Number(document.getElementById("rec-cooked-w")?.value) || null,
+        ingredients: [...ui.draftRecipeIngs],
+        createdAt: new Date().toISOString()
       });
       ui.draftRecipeIngs = [];
-      save(); render(); toast("🍲 บันทึกสูตรอาหารแล้ว");
+      ui.recDraftName = "";
+      ui.recDraftServings = 1;
+      ui.recDraftCookedW = "";
+      save(); render(); toast("🍲 บันทึกเมนูเข้า Saved Meals แล้ว");
     });
+    document.getElementById("rec-log-meal")?.addEventListener("change", (e) => { ui.recipeLogMeal = e.target.value; });
+    root.querySelectorAll("[data-rec-srv]").forEach((el) => el.addEventListener("input", (e) => {
+      const rid = el.dataset.recSrv;
+      const val = Number(e.target.value);
+      if (val > 0) {
+        const pos = e.target.selectionStart;
+        ui.recipeServingsMap[rid] = val;
+        render();
+        const nextEl = document.querySelector(`[data-rec-srv="${rid}"]`);
+        if (nextEl) { nextEl.focus(); try { nextEl.setSelectionRange(pos, pos); } catch {} }
+      }
+    }));
+    root.querySelectorAll("[data-log-recipe-now]").forEach((b) => b.addEventListener("click", () => {
+      const rid = b.dataset.logRecipeNow;
+      const rec = state.recipes.find((r) => r.id === rid);
+      if (!rec) return;
+      const foods = allFoods();
+      const srvQty = ui.recipeServingsMap[rid] ?? 1;
+      const calc = C.calcRecipe(
+        rec.ingredients.map((i) => ({ food: foods.find((f) => f.id === i.foodId), quantity: i.qty, unit: i.unit })).filter((x) => x.food),
+        rec.servings,
+        rec.finalCookedWeightG
+      );
+      const snap = {};
+      for (const k of Object.keys(calc.perServing)) {
+        snap[k] = calc.perServing[k] == null ? null : calc.perServing[k] * srvQty;
+      }
+      const meal = ui.recipeLogMeal || state.meals[0];
+      const candidate = { date: ui.selectedDate, meal, foodName: rec.name, qty: srvQty, unit: "serving" };
+      if (C.detectDuplicateFoodLog(state.foodLogs, candidate)) {
+        if (!confirm(`พบเมนู "${rec.name} (${srvQty} serving)" ในมื้อ ${meal} วันนี้แล้ว — ต้องการบันทึกซ้ำหรือไม่?`)) return;
+      }
+      state.foodLogs.push({
+        id: uid("fl"), date: ui.selectedDate, meal, qty: srvQty, unit: "serving",
+        rawUnit: "serving", recipeId: rec.id, foodName: rec.name, foodState: "homemade",
+        sourceLabel: "Saved Meal",
+        loggedAt: new Date().toISOString(),
+        snapshot: snap
+      });
+      save(); render(); toast(`🍲 เพิ่ม "${rec.name}" (${srvQty} เสิร์ฟ) ลง ${meal} แล้ว`);
+    }));
     root.querySelectorAll("[data-del-recipe]").forEach((b) => b.addEventListener("click", () => {
+      if (!confirm("ลบเมนูที่บันทึกไว้นี้ใช่หรือไม่?")) return;
       state.recipes = state.recipes.filter((r) => r.id !== b.dataset.delRecipe);
-      save(); render();
+      save(); render(); toast("ลบเมนูที่บันทึกไว้แล้ว");
     }));
 
-    // TDEE Calculator & Goals
+    // Nutrition Analytics toggle, TDEE Calculator & Calorie Range Goals
+    root.querySelectorAll("[data-na-days]").forEach((b) => b.addEventListener("click", () => {
+      ui.nutrAnalyticsDays = Number(b.dataset.naDays) || 7;
+      render();
+    }));
+
     document.getElementById("calc-tdee-btn")?.addEventListener("click", () => {
       const res = C.calculateTDEE({
         sex: document.getElementById("tdee-sex").value,
@@ -2280,24 +2904,30 @@
       });
       if (!res) return;
       document.getElementById("g-type").value = document.getElementById("tdee-goal").value;
-      document.getElementById("g-cal").value = res.calories;
+      document.getElementById("g-cal-min").value = Math.max(800, res.calories - 50);
+      document.getElementById("g-cal-max").value = res.calories + 50;
       document.getElementById("g-pro").value = res.protein;
       document.getElementById("g-carb").value = res.carbs;
       document.getElementById("g-fat").value = res.fat;
       document.getElementById("g-water").value = res.waterMl;
       document.getElementById("tdee-result-box").innerHTML = `
         <div class="alert alert-success">
-          BMR = <b>${res.bmr} kcal</b> · TDEE = <b>${res.tdee} kcal</b> → ใส่ค่าแนะนำ (${res.calories} kcal, P ${res.protein}g / C ${res.carbs}g / F ${res.fat}g) ลงในฟอร์มด้านล่างแล้ว กรุณาตรวจสอบและกด <b>บันทึกเป้าหมาย</b>
+          BMR = <b>${res.bmr} kcal</b> · TDEE = <b>${res.tdee} kcal</b> → ใส่ช่วงแคลอรี่แนะนำ (${res.calories - 50}–${res.calories + 50} kcal, P ${res.protein}g / C ${res.carbs}g / F ${res.fat}g) ลงในฟอร์มด้านบนแล้ว กรุณาตรวจสอบและกด <b>บันทึกเป้าหมาย</b>
         </div>`;
     });
 
     document.getElementById("save-goal-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
       const eff = document.getElementById("g-date").value;
+      const calMin = Number(document.getElementById("g-cal-min").value);
+      const calMax = Number(document.getElementById("g-cal-max").value);
+      if (calMax < calMin) return alert("แคลอรี่สูงสุด (Max) ต้องมากกว่าหรือเท่ากับแคลอรี่ต่ำสุด (Min)");
       const g = {
         effectiveFrom: eff,
         goalType: document.getElementById("g-type").value,
-        calories: Number(document.getElementById("g-cal").value),
+        calories: Math.round((calMin + calMax) / 2),
+        caloriesMin: calMin,
+        caloriesMax: calMax,
         protein: Number(document.getElementById("g-pro").value),
         carbs: Number(document.getElementById("g-carb").value),
         fat: Number(document.getElementById("g-fat").value),
@@ -2307,7 +2937,7 @@
       };
       state.nutritionGoals = state.nutritionGoals.filter((x) => x.effectiveFrom !== eff);
       state.nutritionGoals.push(g);
-      save(); render(); toast("🎯 บันทึกเป้าหมายโภชนาการแล้ว");
+      save(); render(); toast(`🎯 บันทึกเป้าหมาย ${formatCalorieTarget(g)} kcal / โปรตีน ${g.protein}g แล้ว`);
     });
 
     // Body Progress & InBody Analytics
@@ -2424,7 +3054,9 @@
     document.getElementById("settings-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
       state.settings.displayName = document.getElementById("s-name").value.trim() || "Athlete";
+      state.settings.age = document.getElementById("s-age")?.value ? Number(document.getElementById("s-age").value) : 18;
       state.settings.heightCm = document.getElementById("s-ht").value ? Number(document.getElementById("s-ht").value) : null;
+      state.settings.defaultWeightKg = document.getElementById("s-wt")?.value ? Number(document.getElementById("s-wt").value) : 83;
       state.settings.weightUnit = document.getElementById("s-wu").value;
       state.settings.lengthUnit = document.getElementById("s-lu").value;
       state.settings.waterUnit = document.getElementById("s-water").value;
@@ -2459,8 +3091,8 @@
       reader.onload = () => {
         try {
           const parsed = JSON.parse(reader.result);
-          state = { ...defaultState(), ...parsed };
-          save(); render(); toast("📂 นำเข้าข้อมูลสำรองสำเร็จ!");
+          state = mergeLoadedState(parsed);
+          save(); render(); toast("📂 นำเข้าข้อมูลสำรองสำเร็จ (ครบทั้ง Food DB, Favorites, Recipes และประวัติทั้งหมด)!");
         } catch {
           alert("ไฟล์ JSON ไม่ถูกต้อง");
         }
