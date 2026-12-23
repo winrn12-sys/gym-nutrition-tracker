@@ -926,6 +926,10 @@
               <div class="field"><label>โปรตีน (g)</label><input type="number" step="any" id="fd-pro" /></div>
               <div class="field"><label>คาร์บ (g)</label><input type="number" step="any" id="fd-carb" /></div>
               <div class="field"><label>ไขมัน (g)</label><input type="number" step="any" id="fd-fat" /></div>
+              <div class="field"><label>ยี่ห้อ/ร้าน (เช่น 7-Eleven)</label><input id="fd-brand" placeholder="ไม่บังคับ" /></div>
+              <div class="field"><label>ใยอาหาร (g)</label><input type="number" step="any" id="fd-fib" placeholder="ว่าง = N/A" /></div>
+              <div class="field"><label>น้ำตาล (g)</label><input type="number" step="any" id="fd-sug" placeholder="ว่าง = N/A" /></div>
+              <div class="field"><label>โซเดียม (mg)</label><input type="number" step="any" id="fd-sod" placeholder="ว่าง = N/A" /></div>
               <div style="grid-column:1/-1;text-align:right"><button class="btn btn-primary btn-sm" type="submit">+ บันทึกอาหาร</button></div>
             </form>
           </div>
@@ -2222,14 +2226,14 @@
         id: uid("fd"),
         cat: document.getElementById("fd-cat").value,
         name: document.getElementById("fd-name").value.trim(),
-        brand: "",
+        brand: document.getElementById("fd-brand")?.value.trim() || "",
         state: document.getElementById("fd-state").value,
         source: document.getElementById("fd-source").value,
         servingSize: sz,
         servingUnit: u,
         gramsPerServing: gps,
         calories: pOpt("fd-cal"), protein: pOpt("fd-pro"), carbs: pOpt("fd-carb"), fat: pOpt("fd-fat"),
-        fiber: null, sugar: null, sodium: null, cholesterol: null, isRef: false
+        fiber: pOpt("fd-fib"), sugar: pOpt("fd-sug"), sodium: pOpt("fd-sod"), cholesterol: null, isRef: false
       });
       save(); render(); toast("✓ เพิ่มรายการอาหารใหม่เข้าคลังแล้ว");
     });
