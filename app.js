@@ -125,6 +125,7 @@
     sessionExGroup: "all",
     nutritionTab: "diary", // diary | foods | favorites | recipes | analytics
     selectedDate: C.todayStr(),
+    activityDate: C.todayStr(),
     foodSearch: "",
     foodCat: "all",
     foodStateFilter: "all",
@@ -560,7 +561,12 @@
     const lu = state.settings.lengthUnit;
     const { agg, waterMl } = dayNutrition(today);
     const goal = activeNutritionGoalFor(today);
-    const act = state.activityLogs[today] || { steps: "", activeMin: "" };
+    const actDate = ui.activityDate || today;
+    const act = state.activityLogs[actDate] || { steps: "", activeMin: "", note: "" };
+    const recentActs = Object.entries(state.activityLogs || {})
+      .filter(([, v]) => v && (v.steps !== "" && v.steps != null || v.activeMin !== "" && v.activeMin != null || (v.note || "").trim() !== ""))
+      .sort(([a], [b]) => b.localeCompare(a))
+      .slice(0, 5);
 
     const sortedBody = [...state.bodyMeasurements].sort((a, b) => a.date.localeCompare(b.date));
     const latestB = sortedBody[sortedBody.length - 1] || null;
@@ -636,14 +642,34 @@
             </div>
 
             <div class="card card-hover stagger-3">
-              <div class="card-sub">กิจกรรมประจำวัน</div>
-              <form id="dash-activity-form" class="stack" style="gap:8px">
-                <div class="grid grid-2" style="gap:6px">
-                  <input type="number" id="act-steps" placeholder="ก้าวเดิน" value="${esc(act.steps)}" min="0" />
-                  <input type="number" id="act-min" placeholder="คาร์ดิโอ (นาที)" value="${esc(act.activeMin)}" min="0" />
+              <div class="row-between" style="margin-bottom:6px">
+                <div class="card-sub" style="margin:0">กิจกรรมประจำวัน (บันทึกย้อนหลังได้)</div>
+                ${actDate !== today ? `<button type="button" class="btn btn-ghost btn-sm" id="act-today-btn" style="padding:2px 6px;font-size:11px;color:var(--brand)">กลับวันนี้</button>` : ""}
+              </div>
+              <form id="dash-activity-form" class="stack" style="gap:7px">
+                <div class="row" style="gap:4px;flex-wrap:nowrap">
+                  <button type="button" class="btn btn-outline btn-sm" id="act-prev-day" style="padding:6px 8px">◀</button>
+                  <input type="date" id="act-date" value="${actDate}" style="flex:1;min-width:0;padding:6px 8px;font-size:12px" />
+                  <button type="button" class="btn btn-outline btn-sm" id="act-next-day" style="padding:6px 8px">▶</button>
                 </div>
-                <button class="btn btn-outline btn-sm" type="submit">บันทึกกิจกรรม</button>
+                <div class="grid grid-2" style="gap:6px">
+                  <input type="number" id="act-steps" placeholder="ก้าวเดิน" value="${esc(act.steps ?? "")}" min="0" />
+                  <input type="number" id="act-min" placeholder="คาร์ดิโอ (นาที)" value="${esc(act.activeMin ?? "")}" min="0" />
+                </div>
+                <input id="act-note" placeholder="โน้ตกิจกรรม (ไม่บังคับ เช่น เดินลู่ 30 นาที)" value="${esc(act.note ?? "")}" style="font-size:12px;padding:7px 9px" />
+                <button class="btn btn-outline btn-sm" type="submit">💾 บันทึกวันที่ ${actDate.slice(5)}</button>
               </form>
+              ${recentActs.length ? `
+                <div class="stack" style="gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:11px">
+                  <span style="color:var(--muted)">ประวัติล่าสุด (แตะเพื่อแก้ไข):</span>
+                  ${recentActs.map(([d, v]) => `
+                    <div class="row-between" style="gap:4px">
+                      <button type="button" class="btn btn-ghost btn-sm" data-pick-act-date="${d}" style="padding:2px 4px;font-size:11px;color:${d === actDate ? "var(--brand)" : "var(--text)"};text-align:left">
+                        <b>${d.slice(5)}</b>: ${v.steps ? `${Number(v.steps).toLocaleString()} ก้าว` : ""}${v.steps && v.activeMin ? " · " : ""}${v.activeMin ? `${v.activeMin} นาที` : ""}${v.note ? ` (${esc(v.note.slice(0, 14))})` : ""}
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-sm" data-del-act-date="${d}" style="padding:1px 5px;color:var(--danger)" title="ลบ">×</button>
+                    </div>`).join("")}
+                </div>` : ""}
             </div>
           </div>
 
@@ -2401,13 +2427,49 @@
       state.customFoods = state.customFoods.filter((f) => f.id !== b.dataset.delCustomFood);
       save(); render(); toast("ลบรายการอาหารที่เพิ่มเองแล้ว");
     }));
+    document.getElementById("act-prev-day")?.addEventListener("click", () => {
+      ui.activityDate = C.addDays(ui.activityDate || C.todayStr(), -1);
+      render();
+    });
+    document.getElementById("act-next-day")?.addEventListener("click", () => {
+      ui.activityDate = C.addDays(ui.activityDate || C.todayStr(), 1);
+      render();
+    });
+    document.getElementById("act-today-btn")?.addEventListener("click", () => {
+      ui.activityDate = C.todayStr();
+      render();
+    });
+    document.getElementById("act-date")?.addEventListener("change", (e) => {
+      if (e.target.value) {
+        ui.activityDate = e.target.value;
+        render();
+      }
+    });
+    root.querySelectorAll("[data-pick-act-date]").forEach((b) => b.addEventListener("click", () => {
+      ui.activityDate = b.dataset.pickActDate;
+      render();
+    }));
+    root.querySelectorAll("[data-del-act-date]").forEach((b) => b.addEventListener("click", () => {
+      const d = b.dataset.delActDate;
+      if (state.activityLogs && state.activityLogs[d]) {
+        delete state.activityLogs[d];
+        save(); render(); toast(`ลบกิจกรรมวันที่ ${d} แล้ว`);
+      }
+    }));
     document.getElementById("dash-activity-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
-      state.activityLogs[C.todayStr()] = {
-        steps: document.getElementById("act-steps").value,
-        activeMin: document.getElementById("act-min").value
-      };
-      save(); render(); toast("✓ บันทึกกิจกรรมวันนี้แล้ว");
+      const targetDate = document.getElementById("act-date")?.value || ui.activityDate || C.todayStr();
+      ui.activityDate = targetDate;
+      const steps = document.getElementById("act-steps").value;
+      const activeMin = document.getElementById("act-min").value;
+      const note = (document.getElementById("act-note")?.value || "").trim();
+      if (!steps && !activeMin && !note) {
+        delete state.activityLogs[targetDate];
+        save(); render(); toast(`ลบข้อมูลกิจกรรมวันที่ ${targetDate} แล้ว`);
+        return;
+      }
+      state.activityLogs[targetDate] = { steps, activeMin, note };
+      save(); render(); toast(`✓ บันทึกกิจกรรมวันที่ ${targetDate} แล้ว`);
     });
 
     // Workout tabs & tools
