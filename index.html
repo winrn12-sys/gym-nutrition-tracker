@@ -34,9 +34,15 @@
         <button class="nav-btn" data-module="settings">⚙️ ตั้งค่า &amp; สำรองข้อมูล</button>
       </nav>
 
-      <div class="sidebar-footer">
-        <button class="btn btn-outline btn-sm" style="flex:1" id="toggle-theme-btn">🌓 ธีม</button>
-        <button class="btn btn-outline btn-sm" style="flex:1" id="quick-export-btn">💾 สำรอง</button>
+      <div class="sidebar-footer" style="flex-direction:column;gap:6px">
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-outline btn-sm" style="flex:1" id="undo-btn" disabled title="ย้อนกลับ (Ctrl/Cmd + Z)">↩️ ย้อนกลับ</button>
+          <button class="btn btn-outline btn-sm" style="flex:1" id="redo-btn" disabled title="ทำซ้ำ">↪️ ทำซ้ำ</button>
+        </div>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-outline btn-sm" style="flex:1" id="toggle-theme-btn">🌓 ธีม</button>
+          <button class="btn btn-outline btn-sm" style="flex:1" id="quick-export-btn">💾 สำรอง</button>
+        </div>
       </div>
     </aside>
 

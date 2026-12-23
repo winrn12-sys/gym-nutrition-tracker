@@ -100,28 +100,88 @@
   };
 
   let restTimerHandle = null;
+  let lastSavedJson = JSON.stringify(state);
+  let undoStack = [];
+  let redoStack = [];
+  let isHistoryReplay = false;
 
   function save() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const nextJson = JSON.stringify(state);
+      if (!isHistoryReplay && nextJson !== lastSavedJson) {
+        undoStack.push(lastSavedJson);
+        if (undoStack.length > 30) undoStack.shift();
+        redoStack = [];
+      }
+      lastSavedJson = nextJson;
+      localStorage.setItem(STORAGE_KEY, nextJson);
+      updateUndoButtons();
     } catch {
-      toast("⚠️ พื้นที่จัดเก็บเต็ม — ลองลบรูปภาพเก่าหรือสำรองข้อมูล JSON", "warn");
+      toast("⚠️ พื้นที่จัดเก็บเต็ม — ลองลบรูปภาพเก่าหรือสำรองข้อมูล JSON", false);
     }
   }
 
-  function toast(message) {
+  function updateUndoButtons() {
+    const ub = document.getElementById("undo-btn");
+    const rb = document.getElementById("redo-btn");
+    if (ub) ub.disabled = undoStack.length === 0;
+    if (rb) rb.disabled = redoStack.length === 0;
+  }
+
+  function performUndo() {
+    if (!undoStack.length) return;
+    redoStack.push(lastSavedJson);
+    const prevJson = undoStack.pop();
+    isHistoryReplay = true;
+    state = { ...defaultState(), ...JSON.parse(prevJson) };
+    lastSavedJson = prevJson;
+    localStorage.setItem(STORAGE_KEY, prevJson);
+    isHistoryReplay = false;
+    updateUndoButtons();
+    render();
+    toast("↩️ ย้อนกลับข้อมูลเรียบร้อยแล้ว", false);
+  }
+
+  function performRedo() {
+    if (!redoStack.length) return;
+    undoStack.push(lastSavedJson);
+    const nextJson = redoStack.pop();
+    isHistoryReplay = true;
+    state = { ...defaultState(), ...JSON.parse(nextJson) };
+    lastSavedJson = nextJson;
+    localStorage.setItem(STORAGE_KEY, nextJson);
+    isHistoryReplay = false;
+    updateUndoButtons();
+    render();
+    toast("↪️ ทำซ้ำข้อมูลเรียบร้อยแล้ว", false);
+  }
+
+  function toast(message, showUndo = true) {
     const box = document.getElementById("toast-container");
     if (!box) return;
     const el = document.createElement("div");
     el.className = "toast";
-    el.textContent = message;
+    const span = document.createElement("span");
+    span.textContent = message;
+    el.appendChild(span);
+    if (showUndo && undoStack.length > 0) {
+      const btn = document.createElement("button");
+      btn.className = "btn btn-outline btn-sm btn-pill";
+      btn.style.marginLeft = "6px";
+      btn.textContent = "↩️ ย้อนกลับ";
+      btn.addEventListener("click", () => {
+        el.remove();
+        performUndo();
+      });
+      el.appendChild(btn);
+    }
     box.appendChild(el);
     setTimeout(() => {
       el.style.opacity = "0";
       el.style.transform = "translateY(8px)";
       el.style.transition = "0.25s";
       setTimeout(() => el.remove(), 260);
-    }, 2600);
+    }, 3600);
   }
 
   function playBeep() {
@@ -663,7 +723,10 @@
               ${!ro ? `
                 <button class="btn btn-outline btn-sm" id="toggle-pause-session">${sess.status === "paused" ? "▶ ซ้อมต่อ" : "⏸ พักชั่วคราว"}</button>
                 <button class="btn btn-primary btn-sm" id="finish-session-btn">✓ จบการซ้อม</button>
-              ` : ""}
+              ` : `
+                <button class="btn btn-outline btn-sm" id="reopen-session-btn">🔓 เปิดกลับมาแก้ไข</button>
+                <button class="btn btn-ghost btn-sm" id="delete-session-btn" style="color:var(--danger)">ลบเซสชัน</button>
+              `}
             </div>
           </div>
 
@@ -881,7 +944,7 @@
 
           <div class="card table-wrap">
             <table>
-              <thead><tr><th>⭐</th><th>ชื่ออาหาร</th><th>สถานะ</th><th>เสิร์ฟ</th><th class="text-right">kcal</th><th class="text-right">P</th><th class="text-right">C</th><th class="text-right">F</th><th>แหล่งข้อมูล</th></tr></thead>
+              <thead><tr><th>⭐</th><th>ชื่ออาหาร</th><th>สถานะ</th><th>เสิร์ฟ</th><th class="text-right">kcal</th><th class="text-right">P</th><th class="text-right">C</th><th class="text-right">F</th><th>แหล่งข้อมูล</th><th></th></tr></thead>
               <tbody>${filteredFoods.map((f) => `
                 <tr>
                   <td><button class="btn btn-ghost btn-sm" data-toggle-fav="${f.id}" style="padding:2px 5px;font-size:15px">${isFavFood(f.id) ? "⭐" : "☆"}</button></td>
@@ -893,6 +956,7 @@
                   <td class="text-right">${C.fmt(f.carbs, 1, "N/A")}</td>
                   <td class="text-right">${C.fmt(f.fat, 1, "N/A")}</td>
                   <td style="font-size:11px;color:var(--muted)">${esc(REF.foodSources.find((s) => s.id === f.source)?.name || f.source)}</td>
+                  <td class="text-right">${!f.isRef ? `<button class="btn btn-ghost btn-sm" data-del-custom-food="${f.id}" style="color:var(--danger)">ลบ</button>` : ""}</td>
                 </tr>`).join("")}</tbody>
             </table>
           </div>
@@ -1040,6 +1104,7 @@
             <div class="row">
               <button class="btn btn-outline btn-sm" data-add-water="250">💧 +250 ml</button>
               <button class="btn btn-outline btn-sm" data-add-water="500">💧 +500 ml</button>
+              <button class="btn btn-outline btn-sm" id="sub-water-btn" title="ลบรายการน้ำดื่มล่าสุดของวันนี้">💧 ย้อนน้ำล่าสุด</button>
             </div>
           </div>
 
@@ -1057,11 +1122,21 @@
               </div>`).join("")}
           </div>
 
-          <div class="card row-between" style="font-size:12.5px">
-            <span>ใยอาหาร: <b>${C.fmt(agg.totals.fiber, 1, "N/A")} g</b></span>
-            <span>น้ำตาล: <b>${C.fmt(agg.totals.sugar, 1, "N/A")} g</b></span>
-            <span>โซเดียม: <b>${C.fmt(agg.totals.sodium, 0, "N/A")} mg</b></span>
-            <span>น้ำดื่มวันนี้: <b style="color:var(--info)">${C.fmt(C.dispWater(waterMl, state.settings.waterUnit), 0)} ${state.settings.waterUnit}</b></span>
+          <div class="card stack" style="gap:8px;font-size:12.5px">
+            <div class="row-between">
+              <span>ใยอาหาร: <b>${C.fmt(agg.totals.fiber, 1, "N/A")} g</b></span>
+              <span>น้ำตาล: <b>${C.fmt(agg.totals.sugar, 1, "N/A")} g</b></span>
+              <span>โซเดียม: <b>${C.fmt(agg.totals.sodium, 0, "N/A")} mg</b></span>
+              <span>น้ำดื่มวันที่ ${ui.selectedDate}: <b style="color:var(--info)">${C.fmt(C.dispWater(waterMl, state.settings.waterUnit), 0)} ${state.settings.waterUnit}</b></span>
+            </div>
+            ${(() => {
+              const dayWater = state.waterLogs.filter((w) => w.date === ui.selectedDate);
+              if (!dayWater.length) return "";
+              return `<div class="row" style="gap:6px;padding-top:6px;border-top:1px solid var(--border)">
+                <span style="font-size:11px;color:var(--muted)">ประวัติการดื่มน้ำวันนี้ (กด × เพื่อลบ):</span>
+                ${dayWater.map((w) => `<span class="badge badge-raw">💧 ${w.amountMl} ml <button type="button" data-del-wlog="${w.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800;margin-left:3px">×</button></span>`).join("")}
+              </div>`;
+            })()}
           </div>
 
           <!-- Searchable Quick-Add Food Panel -->
@@ -1749,6 +1824,35 @@
       state.waterLogs.push({ id: uid("wt"), date: C.todayStr(), amountMl: 500 });
       save(); render(); toast("💧 บันทึกน้ำดื่ม +500 ml แล้ว");
     });
+    document.getElementById("reopen-session-btn")?.addEventListener("click", () => {
+      const sess = state.sessions.find((s) => s.id === ui.activeSessionId);
+      if (!sess) return;
+      sess.status = "in_progress";
+      save(); render(); toast("🔓 เปิดเซสชันกลับมาแก้ไขแล้ว");
+    });
+    document.getElementById("delete-session-btn")?.addEventListener("click", () => {
+      if (!confirm("ลบเซสชันการซ้อมนี้ใช่หรือไม่? (กดย้อนกลับได้)")) return;
+      state.sessions = state.sessions.filter((s) => s.id !== ui.activeSessionId);
+      ui.activeSessionId = null;
+      ui.workoutTab = "hub";
+      save(); render(); toast("ลบเซสชันการซ้อมแล้ว");
+    });
+    document.getElementById("sub-water-btn")?.addEventListener("click", () => {
+      const dayEntries = state.waterLogs.filter((w) => w.date === ui.selectedDate);
+      if (!dayEntries.length) return toast("ยังไม่มีรายการน้ำดื่มในวันนี้", false);
+      const last = dayEntries[dayEntries.length - 1];
+      state.waterLogs = state.waterLogs.filter((w) => w.id !== last.id);
+      save(); render(); toast(`💧 ลบรายการน้ำล่าสุด (${last.amountMl} ml) แล้ว`);
+    });
+    root.querySelectorAll("[data-del-wlog]").forEach((b) => b.addEventListener("click", () => {
+      state.waterLogs = state.waterLogs.filter((w) => w.id !== b.dataset.delWlog);
+      save(); render(); toast("💧 ลบรายการน้ำดื่มแล้ว");
+    }));
+    root.querySelectorAll("[data-del-custom-food]").forEach((b) => b.addEventListener("click", () => {
+      if (!confirm("ลบอาหารที่เพิ่มเองรายการนี้? (ประวัติที่เคยบันทึกในอดีตจะไม่เปลี่ยนแปลง)")) return;
+      state.customFoods = state.customFoods.filter((f) => f.id !== b.dataset.delCustomFood);
+      save(); render(); toast("ลบรายการอาหารที่เพิ่มเองแล้ว");
+    }));
     document.getElementById("dash-activity-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
       state.activityLogs[C.todayStr()] = {
@@ -2368,11 +2472,23 @@
       render();
     });
   });
+  document.getElementById("undo-btn")?.addEventListener("click", performUndo);
+  document.getElementById("redo-btn")?.addEventListener("click", performRedo);
+  document.addEventListener("keydown", (e) => {
+    const tag = (e.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (e.shiftKey) performRedo();
+      else performUndo();
+    }
+  });
   document.getElementById("toggle-theme-btn")?.addEventListener("click", () => {
     state.settings.theme = state.settings.theme === "dark" ? "light" : "dark";
     save(); render();
   });
   document.getElementById("quick-export-btn")?.addEventListener("click", exportBackup);
 
+  updateUndoButtons();
   render();
 })();
