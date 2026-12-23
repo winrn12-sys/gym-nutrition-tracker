@@ -355,21 +355,77 @@ window.CALC = (() => {
   }
 
   // ---- TDEE & BARBELL PLATE CALCULATORS ----
-  function calculateTDEE({ sex, weightKg, heightCm, age, activityMult, goalType }) {
-    if (!weightKg || !heightCm || !age) return null;
-    // Mifflin-St Jeor BMR
-    const bmr = 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === "female" ? -161 : 5);
+  function calculateTDEE({ sex, weightKg, heightCm, age, activityMult, goalType, bodyFatPct = null, musclePct = null, measuredBmr = null }) {
+    if (!weightKg || weightKg <= 0) return null;
+
+    const validHeight = heightCm && heightCm > 0;
+    const validAge = age && age > 0;
+    const mifflinBmr = validHeight && validAge
+      ? 10 * weightKg + 6.25 * heightCm - 5 * age + (sex === "female" ? -161 : 5)
+      : null;
+
+    const hasBf = bodyFatPct !== null && bodyFatPct !== "" && Number.isFinite(Number(bodyFatPct)) && Number(bodyFatPct) >= 3 && Number(bodyFatPct) <= 65;
+    const bfNum = hasBf ? Number(bodyFatPct) : null;
+    const fatMassKg = bfNum !== null ? weightKg * (bfNum / 100) : null;
+    const lbmKg = fatMassKg !== null ? weightKg - fatMassKg : null;
+    // Katch-McArdle BMR from Lean Body Mass (FFM)
+    const katchBmr = lbmKg !== null && lbmKg > 0 ? 370 + 21.6 * lbmKg : null;
+
+    const hasMuscle = musclePct !== null && musclePct !== "" && Number.isFinite(Number(musclePct)) && Number(musclePct) >= 10 && Number(musclePct) <= 75;
+    const muscleMassKg = hasMuscle ? weightKg * (Number(musclePct) / 100) : null;
+
+    const hasMeasuredBmr = measuredBmr !== null && measuredBmr !== "" && Number.isFinite(Number(measuredBmr)) && Number(measuredBmr) >= 600 && Number(measuredBmr) <= 5000;
+    const measuredBmrNum = hasMeasuredBmr ? Number(measuredBmr) : null;
+
+    let bmr = null;
+    let bmrMethod = "mifflin_st_jeor";
+    let bmrLabel = "Mifflin-St Jeor (จากน้ำหนัก/ส่วนสูง/อายุ)";
+
+    if (measuredBmrNum !== null) {
+      bmr = measuredBmrNum;
+      bmrMethod = "measured";
+      bmrLabel = "BMR จากเครื่องวัดโดยตรง (Measured / InBody)";
+    } else if (katchBmr !== null) {
+      bmr = katchBmr;
+      bmrMethod = "katch_mcardle";
+      bmrLabel = "Katch-McArdle (จาก % ไขมัน / มวลไร้ไขมัน LBM)";
+    } else if (mifflinBmr !== null) {
+      bmr = mifflinBmr;
+    } else {
+      return null;
+    }
+
     const tdee = bmr * (activityMult || 1.55);
     let calories = tdee;
     if (goalType === "fat_loss") calories = Math.max(1200, tdee - 400);
     else if (goalType === "muscle_gain") calories = tdee + 250;
     else if (goalType === "recomposition") calories = tdee - 150;
 
-    const protein = Math.round(weightKg * (goalType === "fat_loss" ? 2.0 : 1.8));
+    // Protein: when LBM is known via Body Fat %, anchor to LBM (more accurate for higher BF%); else total weight
+    let protein;
+    let proteinBasis;
+    if (lbmKg !== null && lbmKg > 0) {
+      const factor = goalType === "fat_loss" ? 2.3 : 2.1;
+      protein = Math.round(lbmKg * factor);
+      proteinBasis = `${factor} g/kg LBM (${lbmKg.toFixed(1)} kg)`;
+    } else {
+      const factor = goalType === "fat_loss" ? 2.0 : 1.8;
+      protein = Math.round(weightKg * factor);
+      proteinBasis = `${factor} g/kg น้ำหนักตัว (${weightKg.toFixed(1)} kg)`;
+    }
+
     const fat = Math.round((calories * 0.25) / 9);
     const carbs = Math.max(50, Math.round((calories - protein * 4 - fat * 9) / 4));
     return {
       bmr: Math.round(bmr),
+      bmrMethod,
+      bmrLabel,
+      mifflinBmr: mifflinBmr !== null ? Math.round(mifflinBmr) : null,
+      katchBmr: katchBmr !== null ? Math.round(katchBmr) : null,
+      lbmKg: lbmKg !== null ? Number(lbmKg.toFixed(1)) : null,
+      fatMassKg: fatMassKg !== null ? Number(fatMassKg.toFixed(1)) : null,
+      muscleMassKg: muscleMassKg !== null ? Number(muscleMassKg.toFixed(1)) : null,
+      proteinBasis,
       tdee: Math.round(tdee),
       calories: Math.round(calories),
       protein,

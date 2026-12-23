@@ -1379,7 +1379,14 @@
       const proPts = weekly.dayPoints.filter((d) => d.logged && d.protein !== null).map((d) => ({ label: d.date.slice(5), value: d.protein }));
 
       const latest = state.nutritionGoals.slice().sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0];
-      const latestW = state.bodyMeasurements.slice().sort((a, b) => b.date.localeCompare(a.date)).find((m) => m.weightKg)?.weightKg || state.settings.defaultWeightKg || 83;
+      const latestInBody = [...(state.inbodyLogs || [])].sort((a, b) => b.measuredAt.localeCompare(a.measuredAt))[0] || null;
+      const latestBody = state.bodyMeasurements.slice().sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+      const latestW = latestInBody?.weightKg || latestBody?.weightKg || state.settings.defaultWeightKg || 83;
+      const latestBf = latestInBody?.pbfPct ?? latestBody?.bodyFatPct ?? "";
+      const latestMusclePct = latestInBody?.smmKg && latestInBody?.weightKg
+        ? Number(((latestInBody.smmKg / latestInBody.weightKg) * 100).toFixed(1))
+        : (latestBody?.muscleMassKg && latestBody?.weightKg ? Number(((latestBody.muscleMassKg / latestBody.weightKg) * 100).toFixed(1)) : "");
+      const latestMeasuredBmr = latestInBody?.bmrKcal ?? "";
       const userAge = state.settings.age || 18;
       const userHt = state.settings.heightCm || 175;
 
@@ -1460,14 +1467,23 @@
           </div>
 
           <div class="card">
-            <div class="card-title">🧮 ผู้ช่วยคำนวณ TDEE &amp; มาโครแนะนำ (Mifflin-St Jeor)</div>
-            <div class="card-sub">ใช้เป็นข้อมูลประกอบการตัดสินใจเท่านั้น ระบบไม่เขียนทับเป้าหมายของคุณจนกว่าคุณจะกดบันทึกเอง</div>
+            <div class="card-title">🧮 ผู้ช่วยคำนวณ TDEE &amp; มาโครแนะนำ (รองรับ % ไขมัน · % กล้ามเนื้อ · BMR จากเครื่องวัด)</div>
+            <div class="card-sub">
+              ลำดับความแม่นยำอัตโนมัติ: <b>1) BMR จากเครื่องวัด (InBody)</b> → <b>2) Katch-McArdle (จาก % ไขมัน / LBM)</b> → <b>3) Mifflin-St Jeor</b>
+              ${latestInBody ? ` · <span style="color:var(--brand)">ดึงค่าตั้งต้นจาก InBody ล่าสุด (${latestInBody.measuredAt.slice(0, 10)}) ให้แล้ว</span>` : ""}
+            </div>
             <div class="grid grid-4" style="gap:10px">
               <div class="field"><label>เพศ</label><select id="tdee-sex"><option value="male">ชาย</option><option value="female">หญิง</option></select></div>
               <div class="field"><label>อายุ (ปี)</label><input type="number" id="tdee-age" value="${userAge}" /></div>
               <div class="field"><label>น้ำหนัก (kg)</label><input type="number" step="0.1" id="tdee-wt" value="${latestW}" /></div>
               <div class="field"><label>ส่วนสูง (cm)</label><input type="number" id="tdee-ht" value="${userHt}" /></div>
-              <div class="field" style="grid-column:span 2"><label>ระดับกิจกรรม</label>
+              <div class="field"><label>% ไขมัน — Body Fat % (ถ้ามี)</label><input type="number" step="0.1" min="3" max="65" id="tdee-bf" value="${latestBf}" placeholder="เช่น 22.5 (ใช้สูตร Katch-McArdle)" /></div>
+              <div class="field"><label>% กล้ามเนื้อ — Muscle % (ถ้ามี)</label><input type="number" step="0.1" min="10" max="75" id="tdee-mpct" value="${latestMusclePct}" placeholder="เช่น 44.0 (ดูมวลกล้ามเนื้อ)" /></div>
+              <div class="field"><label>BMR จากเครื่องวัด (kcal, ถ้ามี)</label><input type="number" min="600" max="5000" id="tdee-bmr" value="${latestMeasuredBmr}" placeholder="เช่น 1720 (ใช้ค่านี้ทันที)" /></div>
+              <div class="field"><label>เป้าหมาย</label>
+                <select id="tdee-goal"><option value="fat_loss">ลดไขมัน (-400 kcal)</option><option value="maintenance">คงน้ำหนัก</option><option value="muscle_gain">เพิ่มกล้ามเนื้อ (+250 kcal)</option><option value="recomposition">ลีนสร้างกล้าม (-150 kcal)</option></select>
+              </div>
+              <div class="field" style="grid-column:span 3"><label>ระดับกิจกรรม</label>
                 <select id="tdee-act">
                   <option value="1.2">นั่งทำงาน ไม่ออกกำลังกาย (1.2)</option>
                   <option value="1.375">ออกกำลังกายเบา 1–3 วัน/สัปดาห์ (1.375)</option>
@@ -1475,10 +1491,7 @@
                   <option value="1.725">ซ้อมหนัก 6–7 วัน/สัปดาห์ (1.725)</option>
                 </select>
               </div>
-              <div class="field"><label>เป้าหมาย</label>
-                <select id="tdee-goal"><option value="fat_loss">ลดไขมัน (-400 kcal)</option><option value="maintenance">คงน้ำหนัก</option><option value="muscle_gain">เพิ่มกล้ามเนื้อ (+250 kcal)</option><option value="recomposition">ลีนสร้างกล้าม (-150 kcal)</option></select>
-              </div>
-              <div class="field" style="justify-content:flex-end"><button class="btn btn-outline btn-sm" id="calc-tdee-btn">คำนวณและใส่ลงฟอร์ม</button></div>
+              <div class="field" style="justify-content:flex-end"><button class="btn btn-primary btn-sm" id="calc-tdee-btn">คำนวณและใส่ลงฟอร์ม</button></div>
             </div>
             <div id="tdee-result-box" style="margin-top:10px"></div>
           </div>
@@ -3100,15 +3113,22 @@
     }));
 
     document.getElementById("calc-tdee-btn")?.addEventListener("click", () => {
+      const pOptNum = (id) => {
+        const v = (document.getElementById(id)?.value || "").trim();
+        return v === "" ? null : Number(v);
+      };
       const res = C.calculateTDEE({
         sex: document.getElementById("tdee-sex").value,
         age: Number(document.getElementById("tdee-age").value),
         weightKg: Number(document.getElementById("tdee-wt").value),
         heightCm: Number(document.getElementById("tdee-ht").value),
         activityMult: Number(document.getElementById("tdee-act").value),
-        goalType: document.getElementById("tdee-goal").value
+        goalType: document.getElementById("tdee-goal").value,
+        bodyFatPct: pOptNum("tdee-bf"),
+        musclePct: pOptNum("tdee-mpct"),
+        measuredBmr: pOptNum("tdee-bmr")
       });
-      if (!res) return;
+      if (!res) return alert("กรุณากรอกน้ำหนักและข้อมูลพื้นฐานให้ครบถ้วน");
       document.getElementById("g-type").value = document.getElementById("tdee-goal").value;
       document.getElementById("g-cal-min").value = Math.max(800, res.calories - 50);
       document.getElementById("g-cal-max").value = res.calories + 50;
@@ -3116,9 +3136,23 @@
       document.getElementById("g-carb").value = res.carbs;
       document.getElementById("g-fat").value = res.fat;
       document.getElementById("g-water").value = res.waterMl;
+
+      const compParts = [];
+      if (res.lbmKg != null) compParts.push(`มวลไร้ไขมัน (LBM): <b>${res.lbmKg} kg</b>`);
+      if (res.fatMassKg != null) compParts.push(`มวลไขมัน: <b>${res.fatMassKg} kg</b>`);
+      if (res.muscleMassKg != null) compParts.push(`มวลกล้ามเนื้อ (จาก % กล้ามเนื้อ): <b>${res.muscleMassKg} kg</b>`);
+      const compareParts = [];
+      if (res.katchBmr != null) compareParts.push(`Katch-McArdle ${res.katchBmr} kcal`);
+      if (res.mifflinBmr != null) compareParts.push(`Mifflin-St Jeor ${res.mifflinBmr} kcal`);
+
       document.getElementById("tdee-result-box").innerHTML = `
-        <div class="alert alert-success">
-          BMR = <b>${res.bmr} kcal</b> · TDEE = <b>${res.tdee} kcal</b> → ใส่ช่วงแคลอรี่แนะนำ (${res.calories - 50}–${res.calories + 50} kcal, P ${res.protein}g / C ${res.carbs}g / F ${res.fat}g) ลงในฟอร์มด้านบนแล้ว กรุณาตรวจสอบและกด <b>บันทึกเป้าหมาย</b>
+        <div class="alert alert-success stack" style="gap:4px">
+          <div><b>วิธีคำนวณ BMR ที่ใช้:</b> ${esc(res.bmrLabel)} → BMR = <b>${res.bmr} kcal</b> · TDEE = <b>${res.tdee} kcal</b></div>
+          ${compParts.length ? `<div style="font-size:12px">${compParts.join(" · ")}</div>` : ""}
+          <div style="font-size:12px">
+            ช่วงแคลอรี่แนะนำ: <b>${Math.max(800, res.calories - 50)}–${res.calories + 50} kcal</b> · โปรตีน <b>${res.protein}g</b> (${esc(res.proteinBasis)}) · คาร์บ ${res.carbs}g · ไขมัน ${res.fat}g
+          </div>
+          ${compareParts.length ? `<div style="font-size:11.5px;opacity:0.85">เปรียบเทียบสูตรอ้างอิง: ${compareParts.join(" / ")} · ใส่ค่าลงฟอร์มเป้าหมายด้านบนแล้ว กด <b>บันทึกเป้าหมาย</b> หากต้องการใช้งาน</div>` : ""}
         </div>`;
     });
 
