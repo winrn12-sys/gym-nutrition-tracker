@@ -1,0 +1,17 @@
+{
+  "name": "Gym & Nutrition Tracker",
+  "short_name": "GymTracker",
+  "description": "Personal offline Gym, Nutrition & InBody Analytics Tracker",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#070b14",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
