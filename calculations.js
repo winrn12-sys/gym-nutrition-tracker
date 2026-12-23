@@ -468,20 +468,48 @@ window.CALC = (() => {
     return { level: "consistent", headline: "เงื่อนไขการวัดสม่ำเสมอดี", reasons: reasons.length ? reasons : ["เวลาและเงื่อนไขก่อนวัดใกล้เคียงกับครั้งก่อน"], warning: null };
   }
 
+  // ---- MEAL NOTES WITH OPTIONAL QUICK CALORIES/MACROS ----
+  function mergeMealNotesIntoAgg(agg, notes) {
+    const totals = { ...agg.totals };
+    let noteCalCount = 0;
+    let noteCalories = 0;
+    for (const n of notes || []) {
+      if (!n) continue;
+      const cal = n.extraCalories != null && Number.isFinite(Number(n.extraCalories)) ? Number(n.extraCalories) : null;
+      const pro = n.extraProtein != null && Number.isFinite(Number(n.extraProtein)) ? Number(n.extraProtein) : null;
+      const carb = n.extraCarbs != null && Number.isFinite(Number(n.extraCarbs)) ? Number(n.extraCarbs) : null;
+      const fat = n.extraFat != null && Number.isFinite(Number(n.extraFat)) ? Number(n.extraFat) : null;
+      const hasAny = (cal != null && cal > 0) || (pro != null && pro > 0) || (carb != null && carb > 0) || (fat != null && fat > 0);
+      if (!hasAny) continue;
+      noteCalCount += 1;
+      if (cal != null && cal > 0) {
+        totals.calories = (totals.calories ?? 0) + cal;
+        noteCalories += cal;
+      }
+      if (pro != null && pro > 0) totals.protein = (totals.protein ?? 0) + pro;
+      if (carb != null && carb > 0) totals.carbs = (totals.carbs ?? 0) + carb;
+      if (fat != null && fat > 0) totals.fat = (totals.fat ?? 0) + fat;
+    }
+    return { ...agg, totals, count: agg.count + noteCalCount, noteCalories };
+  }
+
   // ---- WEEKLY NUTRITION ANALYTICS & DUPLICATE DETECTION ----
-  function computeWeeklyNutritionAnalytics({ today, foodLogs, bodyMeasurements, activeGoal, days = 7 }) {
+  function computeWeeklyNutritionAnalytics({ today, foodLogs, mealNotes = {}, bodyMeasurements, activeGoal, days = 7 }) {
     const dayPoints = [];
     const loggedDays = [];
     let missingLogDays = 0;
+    const allNotes = Object.values(mealNotes || {});
 
     for (let i = days - 1; i >= 0; i--) {
       const date = addDays(today, -i);
       const logsForDay = foodLogs.filter((l) => l.date === date);
-      if (logsForDay.length === 0) {
+      const notesForDay = allNotes.filter((n) => n && n.date === date);
+      const baseAgg = sumNutrients(logsForDay.map((l) => l.snapshot));
+      const agg = mergeMealNotesIntoAgg(baseAgg, notesForDay);
+      if (agg.count === 0) {
         missingLogDays += 1;
         dayPoints.push({ date, logged: false, calories: null, protein: null, carbs: null, fat: null, fiber: null });
       } else {
-        const agg = sumNutrients(logsForDay.map((l) => l.snapshot));
         const pt = {
           date,
           logged: true,
@@ -572,6 +600,6 @@ window.CALC = (() => {
     resolveBody, weeklyWeightAvgs, weeklyWeightRate, bodyDelta,
     generateRecommendations, calculateTDEE, calculateBarbellPlates,
     buildInBodyCards, evaluateInBodyConsistency,
-    computeWeeklyNutritionAnalytics, detectDuplicateFoodLog
+    mergeMealNotesIntoAgg, computeWeeklyNutritionAnalytics, detectDuplicateFoodLog
   };
 })();

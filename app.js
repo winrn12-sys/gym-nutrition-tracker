@@ -56,6 +56,7 @@
       recipes: [],
       meals: ["เช้า (Breakfast)", "กลางวัน (Lunch)", "เย็น (Dinner)", "ของว่าง (Snacks)"],
       foodLogs: [],
+      mealNotes: {},
       waterLogs: [],
       activityLogs: {},
       nutritionGoals: [
@@ -88,6 +89,7 @@
       ...parsed,
       settings: { ...base.settings, ...(parsed.settings || {}) },
       foodOverrides: parsed.foodOverrides && typeof parsed.foodOverrides === "object" ? parsed.foodOverrides : {},
+      mealNotes: parsed.mealNotes && typeof parsed.mealNotes === "object" ? parsed.mealNotes : {},
       favoriteFoodIds: Array.isArray(parsed.favoriteFoodIds) ? parsed.favoriteFoodIds : base.favoriteFoodIds,
       customFoods: Array.isArray(parsed.customFoods)
         ? parsed.customFoods.map((f) => ({ ...f, cat: normalizeFoodCategory(f.cat) }))
@@ -133,6 +135,7 @@
     diaryQty: 2,
     diaryUnit: "serving",
     editingLogId: null,
+    openMealNoteKey: null,
     favQuickMeal: state.meals[0] || "เช้า (Breakfast)",
     nutrAnalyticsDays: 7,
     bodyTab: "inbody", // inbody | metrics | photos
@@ -332,13 +335,22 @@
     return valid[0] || null;
   }
 
+  function mealNoteKey(dateStr, meal) {
+    return `${dateStr}::${meal}`;
+  }
+
+  function getMealNote(dateStr, meal) {
+    return (state.mealNotes || {})[mealNoteKey(dateStr, meal)] || null;
+  }
+
   function dayNutrition(dateStr) {
     const logs = state.foodLogs.filter((l) => l.date === dateStr);
-    const agg = C.sumNutrients(logs.map((l) => l.snapshot));
+    const notesForDay = Object.values(state.mealNotes || {}).filter((n) => n && n.date === dateStr);
+    const agg = C.mergeMealNotesIntoAgg(C.sumNutrients(logs.map((l) => l.snapshot)), notesForDay);
     const waterMl = state.waterLogs
       .filter((w) => w.date === dateStr)
       .reduce((s, w) => s + w.amountMl, 0);
-    return { logs, agg, waterMl };
+    return { logs, notesForDay, agg, waterMl };
   }
 
   function renderFloatingTimer() {
@@ -1293,6 +1305,7 @@
       const weekly = C.computeWeeklyNutritionAnalytics({
         today,
         foodLogs: state.foodLogs,
+        mealNotes: state.mealNotes,
         bodyMeasurements: state.bodyMeasurements,
         activeGoal,
         days: ui.nutrAnalyticsDays
@@ -1586,16 +1599,69 @@
             </form>
           </div>
 
-          <!-- Meal Breakdown with Inline Edit & Delete -->
+          <!-- Meal Breakdown with Per-Meal Notes + Quick Calories + Inline Edit & Delete -->
           ${state.meals.map((meal) => {
             const mLogs = logs.filter((l) => l.meal === meal);
-            const mAgg = C.sumNutrients(mLogs.map((l) => l.snapshot));
+            const mKey = mealNoteKey(ui.selectedDate, meal);
+            const mNote = getMealNote(ui.selectedDate, meal);
+            const mAgg = C.mergeMealNotesIntoAgg(C.sumNutrients(mLogs.map((l) => l.snapshot)), mNote ? [mNote] : []);
+            const noteOpen = ui.openMealNoteKey === mKey;
             return `<div class="card">
               <div class="row-between" style="margin-bottom:8px">
-                <b>${esc(meal)}</b>
-                <span class="card-sub" style="margin:0">${C.fmt(mAgg.totals.calories, 0, "0")} kcal · P ${C.fmt(mAgg.totals.protein, 1, "0")}g · C ${C.fmt(mAgg.totals.carbs, 1, "0")}g · F ${C.fmt(mAgg.totals.fat, 1, "0")}g</span>
+                <div class="row" style="gap:8px">
+                  <b>${esc(meal)}</b>
+                  <button type="button" class="btn btn-outline btn-sm btn-pill" data-toggle-meal-note="${esc(mKey)}">${mNote ? "✏️ หมายเหตุ" : "+ 📝 หมายเหตุ / แคลด่วน"}</button>
+                </div>
+                <span class="card-sub" style="margin:0">
+                  <b>${C.fmt(mAgg.totals.calories, 0, "0")} kcal</b>${mNote?.extraCalories > 0 ? ` <span class="badge badge-warn">+${C.fmt(mNote.extraCalories, 0)} จากหมายเหตุ</span>` : ""}
+                  · P ${C.fmt(mAgg.totals.protein, 1, "0")}g · C ${C.fmt(mAgg.totals.carbs, 1, "0")}g · F ${C.fmt(mAgg.totals.fat, 1, "0")}g
+                </span>
               </div>
-              ${mLogs.length === 0 ? `<div class="card-sub" style="margin:0">ยังไม่มีรายการในมื้อนี้</div>` : mLogs.map((l) => {
+
+              ${noteOpen ? `
+                <form class="meal-note-form stack" data-meal-note-date="${ui.selectedDate}" data-meal-note-meal="${esc(meal)}" style="background:var(--surface-alt);padding:12px;border-radius:10px;margin-bottom:10px;gap:8px">
+                  <div class="field">
+                    <label>📝 หมายเหตุมื้อนี้ (เช่น กินซอส/น้ำจิ้มเพิ่ม, ชิมขนมเพื่อน, กาแฟใส่นม)</label>
+                    <input name="note" value="${esc(mNote?.note || "")}" placeholder="พิมพ์หมายเหตุประจำมื้อนี้..." />
+                  </div>
+                  <div class="grid grid-4" style="gap:8px;align-items:end">
+                    <div class="field">
+                      <label>+ แคลอรี่จากหมายเหตุ (kcal)</label>
+                      <input type="number" step="any" min="0" name="extraCalories" value="${mNote?.extraCalories ?? ""}" placeholder="เช่น 120 (ไม่บังคับ)" />
+                    </div>
+                    <div class="field">
+                      <label>+ โปรตีน (g, ไม่บังคับ)</label>
+                      <input type="number" step="any" min="0" name="extraProtein" value="${mNote?.extraProtein ?? ""}" placeholder="ว่าง = ไม่ระบุ" />
+                    </div>
+                    <div class="field">
+                      <label>+ คาร์บ (g, ไม่บังคับ)</label>
+                      <input type="number" step="any" min="0" name="extraCarbs" value="${mNote?.extraCarbs ?? ""}" placeholder="ว่าง = ไม่ระบุ" />
+                    </div>
+                    <div class="field">
+                      <label>+ ไขมัน (g, ไม่บังคับ)</label>
+                      <input type="number" step="any" min="0" name="extraFat" value="${mNote?.extraFat ?? ""}" placeholder="ว่าง = ไม่ระบุ" />
+                    </div>
+                  </div>
+                  <div class="row" style="justify-content:flex-end;gap:6px">
+                    <button type="button" class="btn btn-ghost btn-sm" data-cancel-meal-note>ยกเลิก</button>
+                    <button type="submit" class="btn btn-primary btn-sm">💾 บันทึกหมายเหตุ</button>
+                  </div>
+                </form>` : mNote ? `
+                <div class="row-between" style="background:var(--surface-alt);padding:8px 11px;border-radius:10px;margin-bottom:8px;font-size:12.5px">
+                  <div>
+                    <span>📝 ${esc(mNote.note || "เพิ่มแคลด่วนจากหมายเหตุ")}</span>
+                    ${mNote.extraCalories > 0 ? `<span class="badge badge-warn" style="margin-left:6px">+${C.fmt(mNote.extraCalories, 0)} kcal</span>` : ""}
+                    ${mNote.extraProtein > 0 ? `<span class="badge badge-raw" style="margin-left:4px">+P ${C.fmt(mNote.extraProtein, 1)}g</span>` : ""}
+                    ${mNote.extraCarbs > 0 ? `<span class="badge" style="margin-left:4px">+C ${C.fmt(mNote.extraCarbs, 1)}g</span>` : ""}
+                    ${mNote.extraFat > 0 ? `<span class="badge" style="margin-left:4px">+F ${C.fmt(mNote.extraFat, 1)}g</span>` : ""}
+                  </div>
+                  <div class="row" style="gap:4px">
+                    <button type="button" class="btn btn-ghost btn-sm" data-toggle-meal-note="${esc(mKey)}" title="แก้ไขหมายเหตุ">✏️</button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-del-meal-note="${esc(mKey)}" style="color:var(--danger)" title="ลบหมายเหตุ">×</button>
+                  </div>
+                </div>` : ""}
+
+              ${mLogs.length === 0 && !mNote ? `<div class="card-sub" style="margin:0">ยังไม่มีรายการในมื้อนี้</div>` : mLogs.map((l) => {
                 if (ui.editingLogId === l.id) {
                   return `<form class="edit-flog-form row" data-edit-flog-id="${l.id}" style="padding:8px 0;border-top:1px solid var(--border);gap:8px">
                     <b style="min-width:140px;font-size:12.5px">${esc(l.foodName)}</b>
@@ -1674,7 +1740,12 @@
     // Nutrition & Workout context in selected period
     const startDate = ui.bodyRange === "all" && logsAsc.length ? logsAsc[0].measuredAt.slice(0, 10) : cutoff;
     const totalDays = Math.max(1, C.diffDays(startDate, today) + 1);
-    const nutrDates = new Set(state.foodLogs.filter((l) => l.date >= startDate && l.date <= today).map((l) => l.date));
+    const nutrDates = new Set([
+      ...state.foodLogs.filter((l) => l.date >= startDate && l.date <= today).map((l) => l.date),
+      ...Object.values(state.mealNotes || {})
+        .filter((n) => n && n.date >= startDate && n.date <= today && (n.extraCalories > 0 || n.extraProtein > 0))
+        .map((n) => n.date)
+    ]);
     let sumCal = 0, sumPro = 0, sumCarb = 0, sumFat = 0, calN = 0, proN = 0;
     for (const d of nutrDates) {
       const dn = dayNutrition(d);
@@ -2659,6 +2730,62 @@
     root.querySelectorAll("[data-del-flog]").forEach((b) => b.addEventListener("click", () => {
       state.foodLogs = state.foodLogs.filter((l) => l.id !== b.dataset.delFlog);
       save(); render(); toast("ลบรายการอาหารแล้ว");
+    }));
+
+    // Per-Meal Notes + Quick Extra Calories
+    root.querySelectorAll("[data-toggle-meal-note]").forEach((b) => b.addEventListener("click", () => {
+      const k = b.dataset.toggleMealNote;
+      ui.openMealNoteKey = ui.openMealNoteKey === k ? null : k;
+      render();
+    }));
+    root.querySelectorAll("[data-cancel-meal-note]").forEach((b) => b.addEventListener("click", () => {
+      ui.openMealNoteKey = null;
+      render();
+    }));
+    root.querySelectorAll("[data-del-meal-note]").forEach((b) => b.addEventListener("click", () => {
+      const k = b.dataset.delMealNote;
+      if (state.mealNotes && state.mealNotes[k]) {
+        delete state.mealNotes[k];
+        if (ui.openMealNoteKey === k) ui.openMealNoteKey = null;
+        save(); render(); toast("ลบหมายเหตุมื้ออาหารแล้ว");
+      }
+    }));
+    root.querySelectorAll(".meal-note-form").forEach((f) => f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const date = f.dataset.mealNoteDate;
+      const meal = f.dataset.mealNoteMeal;
+      const key = mealNoteKey(date, meal);
+      const note = f.elements.note.value.trim();
+      const pNum = (el) => {
+        const v = (el?.value || "").trim();
+        if (v === "") return null;
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? n : null;
+      };
+      const extraCalories = pNum(f.elements.extraCalories);
+      const extraProtein = pNum(f.elements.extraProtein);
+      const extraCarbs = pNum(f.elements.extraCarbs);
+      const extraFat = pNum(f.elements.extraFat);
+      if (!state.mealNotes) state.mealNotes = {};
+      if (!note && !extraCalories && !extraProtein && !extraCarbs && !extraFat) {
+        delete state.mealNotes[key];
+        ui.openMealNoteKey = null;
+        save(); render(); toast("ลบหมายเหตุว่างแล้ว");
+        return;
+      }
+      state.mealNotes[key] = {
+        date,
+        meal,
+        note,
+        extraCalories,
+        extraProtein,
+        extraCarbs,
+        extraFat,
+        updatedAt: new Date().toISOString()
+      };
+      ui.openMealNoteKey = null;
+      save(); render();
+      toast(extraCalories > 0 ? `📝 บันทึกหมายเหตุและเพิ่ม +${C.fmt(extraCalories, 0)} kcal ในมื้อ ${meal} แล้ว` : `📝 บันทึกหมายเหตุมื้อ ${meal} แล้ว`);
     }));
 
     document.getElementById("add-meal-cat-form")?.addEventListener("submit", (e) => {
