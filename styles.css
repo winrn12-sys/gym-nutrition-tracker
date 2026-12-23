@@ -422,7 +422,85 @@ tbody tr:hover { background: var(--surface-alt); }
 .photo-card:hover { transform: translateY(-3px); }
 .photo-card img { width: 100%; aspect-ratio: 3/4; object-fit: cover; display: block; }
 
-/* ---- MOBILE NAV ---- */
+/* ---- CELEBRATION OVERLAY & MICRO-MOTION ---- */
+.celebration-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 250;
+}
+.celebration-banner {
+  position: fixed;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 260;
+  max-width: min(92vw, 460px);
+  background: var(--surface-solid);
+  border: 1.5px solid rgba(16, 185, 129, 0.65);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45), 0 0 28px rgba(16, 185, 129, 0.25);
+  border-radius: 16px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  animation: bannerDrop 0.45s var(--ease) both;
+}
+.celebration-banner.gold {
+  border-color: rgba(245, 158, 11, 0.78);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.48), 0 0 32px rgba(245, 158, 11, 0.30);
+}
+.celebration-banner.aqua {
+  border-color: rgba(56, 189, 248, 0.78);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45), 0 0 28px rgba(56, 189, 248, 0.28);
+}
+.celebration-emoji {
+  font-size: 28px;
+  line-height: 1;
+  animation: emojiBounce 0.65s var(--ease) both;
+}
+@keyframes bannerDrop {
+  0% { opacity: 0; transform: translate(-50%, -26px) scale(0.92); }
+  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes emojiBounce {
+  0% { transform: scale(0.4) rotate(-14deg); }
+  55% { transform: scale(1.22) rotate(6deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+@keyframes setPop {
+  0% { transform: scale(0.985); }
+  50% { transform: scale(1.015); }
+  100% { transform: scale(1); }
+}
+.set-row.done { animation: setPop 0.3s var(--ease); }
+
+.progress-fill.goal-complete {
+  background-image: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.38) 50%, rgba(255,255,255,0) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 2.2s linear infinite;
+}
+
+/* ---- MOBILE TOP BAR & NAV ---- */
+.mobile-topbar {
+  display: none;
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: 54px;
+  padding: 0 14px;
+  padding-top: env(safe-area-inset-top, 0);
+  background: var(--surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--border);
+  align-items: center;
+  justify-content: space-between;
+  z-index: 45;
+}
+
 .mobile-nav {
   display: none;
   position: fixed; left: 0; right: 0; bottom: 0;
@@ -437,15 +515,22 @@ tbody tr:hover { background: var(--surface-alt); }
   padding: 9px 2px; font-size: 10px; font-weight: 600;
   display: flex; flex-direction: column; align-items: center; gap: 3px;
   cursor: pointer;
+  transition: color 0.18s var(--ease), transform 0.15s var(--ease);
 }
+.mobile-nav button:active { transform: scale(0.92); }
 .mobile-nav button.active { color: var(--brand); }
 
 @media (max-width: 960px) {
   .sidebar { display: none; }
+  .mobile-topbar { display: flex; }
   .mobile-nav { display: grid; }
-  .main { margin-left: 0; width: 100%; padding: 18px 14px 92px; }
+  .main { margin-left: 0; width: 100%; padding: 70px 14px 92px; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab-btn { flex-shrink: 0; white-space: nowrap; }
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-3, .grid-2 { grid-template-columns: 1fr; }
   .toast-container { right: 12px; left: 12px; bottom: 72px; }
   .floating-timer { right: 12px; bottom: 74px; }
+  .celebration-banner { top: 64px; }
 }

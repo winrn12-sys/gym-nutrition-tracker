@@ -46,11 +46,25 @@
       </div>
     </aside>
 
+    <!-- Mobile Top Utility Bar -->
+    <header class="mobile-topbar">
+      <div class="row" style="gap:8px">
+        <div class="brand-icon" style="width:30px;height:30px;font-size:12px;border-radius:9px">GN</div>
+        <span style="font-weight:700;font-size:14px">Gym &amp; Nutrition</span>
+      </div>
+      <div class="row" style="gap:5px">
+        <button class="btn btn-outline btn-sm" id="mobile-undo-btn" disabled title="ย้อนกลับ">↩️</button>
+        <button class="btn btn-outline btn-sm" id="mobile-redo-btn" disabled title="ทำซ้ำ">↪️</button>
+        <button class="btn btn-outline btn-sm" id="mobile-theme-btn" title="สลับธีม">🌓</button>
+      </div>
+    </header>
+
     <!-- Main Content -->
     <main class="main" id="app-root"></main>
   </div>
 
-  <!-- Floating Rest Timer & Toasts -->
+  <!-- Celebrations, Floating Rest Timer & Toasts -->
+  <div id="celebration-root"></div>
   <div id="floating-timer-root"></div>
   <div id="toast-container" class="toast-container"></div>
 

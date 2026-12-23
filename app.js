@@ -52,6 +52,7 @@
         weekStartDay: 1,
         defaultRestSec: 90,
         oneRmFormula: "epley",
+        enableCelebrations: true,
         theme: "dark" // Default to Premium Obsidian Dark
       },
       customExercises: [],
@@ -186,11 +187,20 @@
     }
   }
 
+  let lastViewKey = "";
+  let celebrationBannerTimer = null;
+
   function updateUndoButtons() {
-    const ub = document.getElementById("undo-btn");
-    const rb = document.getElementById("redo-btn");
-    if (ub) ub.disabled = undoStack.length === 0;
-    if (rb) rb.disabled = redoStack.length === 0;
+    const disabledUndo = undoStack.length === 0;
+    const disabledRedo = redoStack.length === 0;
+    ["undo-btn", "mobile-undo-btn"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = disabledUndo;
+    });
+    ["redo-btn", "mobile-redo-btn"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.disabled = disabledRedo;
+    });
   }
 
   function performUndo() {
@@ -264,6 +274,173 @@
       osc.stop(ctx.currentTime + 0.45);
     } catch {
       // AudioContext blocked until interaction
+    }
+  }
+
+  function playVictoryChime(mode = "fireworks") {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const notes = mode === "fireworks" ? [523.25, 659.25, 783.99, 1046.5] : mode === "aqua" ? [587.33, 880] : [523.25, 659.25, 783.99];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t = ctx.currentTime + idx * 0.085;
+        osc.type = mode === "fireworks" ? "triangle" : "sine";
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.11, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.38);
+      });
+    } catch {
+      // AudioContext unavailable
+    }
+  }
+
+  function launchCelebration({ mode = "fireworks", tone = "emerald", emoji = "🎆", title = "ยอดเยี่ยม!", subtitle = "" }) {
+    if (state.settings.enableCelebrations === false) return;
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const mount = document.getElementById("celebration-root");
+    if (!mount) return;
+
+    playVictoryChime(mode);
+
+    // Banner notification
+    mount.querySelectorAll(".celebration-banner").forEach((el) => el.remove());
+    const banner = document.createElement("div");
+    banner.className = `celebration-banner ${tone === "gold" ? "gold" : tone === "aqua" ? "aqua" : ""}`;
+    banner.innerHTML = `
+      <div class="celebration-emoji">${emoji}</div>
+      <div style="flex:1">
+        <div style="font-weight:800;font-size:14px">${esc(title)}</div>
+        ${subtitle ? `<div style="font-size:12px;color:var(--muted);margin-top:2px">${esc(subtitle)}</div>` : ""}
+      </div>
+      <span style="font-size:11px;color:var(--muted)">✕</span>`;
+    banner.addEventListener("click", () => banner.remove());
+    mount.appendChild(banner);
+    if (celebrationBannerTimer) clearTimeout(celebrationBannerTimer);
+    celebrationBannerTimer = setTimeout(() => {
+      banner.style.opacity = "0";
+      banner.style.transform = "translate(-50%, -14px)";
+      banner.style.transition = "0.28s";
+      setTimeout(() => banner.remove(), 300);
+    }, 4200);
+
+    if (reduced) return;
+
+    // 60fps Fireworks / Confetti / Aqua Sparkles Canvas
+    const canvas = document.createElement("canvas");
+    canvas.className = "celebration-canvas";
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    mount.appendChild(canvas);
+
+    const palettes = {
+      fireworks: ["#f59e0b", "#fbbf24", "#10b981", "#38bdf8", "#f43f5e", "#a78bfa", "#ffffff"],
+      confetti: ["#10b981", "#34d399", "#38bdf8", "#fbbf24", "#a78bfa"],
+      aqua: ["#38bdf8", "#06b6d4", "#7dd3fc", "#e0f2fe", "#10b981"]
+    };
+    const colors = palettes[mode] || palettes.fireworks;
+    const particles = [];
+
+    const spawnBurst = (cx, cy, count, speedScale = 1) => {
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.25;
+        const speed = (2.5 + Math.random() * 6.5) * speedScale;
+        particles.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - (mode === "confetti" ? 2.5 : 0.8),
+          size: mode === "confetti" ? 5 + Math.random() * 5 : 2.5 + Math.random() * 3.2,
+          color: colors[Math.floor(Math.random() * colors.length)],
+          alpha: 1,
+          decay: mode === "fireworks" ? 0.014 + Math.random() * 0.01 : 0.011 + Math.random() * 0.008,
+          gravity: mode === "aqua" ? 0.09 : 0.14,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.2,
+          rect: mode === "confetti"
+        });
+      }
+    };
+
+    if (mode === "fireworks") {
+      spawnBurst(W * 0.28, H * 0.28, 42, 1.05);
+      setTimeout(() => spawnBurst(W * 0.72, H * 0.24, 46, 1.1), 220);
+      setTimeout(() => spawnBurst(W * 0.50, H * 0.20, 54, 1.2), 460);
+    } else if (mode === "aqua") {
+      spawnBurst(W * 0.50, H * 0.30, 38, 0.9);
+      setTimeout(() => spawnBurst(W * 0.35, H * 0.34, 24, 0.8), 160);
+    } else {
+      spawnBurst(W * 0.35, H * 0.28, 36, 1.0);
+      spawnBurst(W * 0.65, H * 0.28, 36, 1.0);
+    }
+
+    let frames = 0;
+    const tick = () => {
+      frames++;
+      ctx.clearRect(0, 0, W, H);
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += p.gravity;
+        p.vx *= 0.985;
+        p.alpha -= p.decay;
+        p.rot += p.vrot;
+        if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.alpha);
+        ctx.fillStyle = p.color;
+        ctx.translate(p.x, p.y);
+        if (p.rect) {
+          ctx.rotate(p.rot);
+          ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.6);
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      if ((particles.length > 0 || frames < 45) && frames < 190) {
+        requestAnimationFrame(tick);
+      } else {
+        canvas.remove();
+      }
+    };
+    requestAnimationFrame(tick);
+  }
+
+  function checkNutritionMilestones(dateStr, prevProtein, prevWaterMl) {
+    const goal = activeNutritionGoalFor(dateStr);
+    if (!goal) return;
+    const curr = dayNutrition(dateStr);
+    const currPro = curr.agg.totals.protein || 0;
+    if (goal.protein > 0 && prevProtein < goal.protein && currPro >= goal.protein) {
+      launchCelebration({
+        mode: "confetti",
+        tone: "emerald",
+        emoji: "💪",
+        title: "โปรตีนถึงเป้าหมายวันนี้แล้ว!",
+        subtitle: `สะสมครบ ${C.fmt(currPro, 1)} / ${goal.protein} g — ยอดเยี่ยมมาก!`
+      });
+    } else if (goal.waterMl > 0 && prevWaterMl < goal.waterMl && curr.waterMl >= goal.waterMl) {
+      launchCelebration({
+        mode: "aqua",
+        tone: "aqua",
+        emoji: "💧",
+        title: "ดื่มน้ำครบเป้าหมายวันนี้แล้ว!",
+        subtitle: `สะสม ${C.fmt(curr.waterMl, 0)} / ${C.fmt(goal.waterMl, 0)} ml`
+      });
     }
   }
 
@@ -555,7 +732,8 @@
     if (!max || max <= 0) return "";
     const pct = Math.min(100, Math.max(0, ((val || 0) / max) * 100));
     const fill = (val || 0) > max ? "#f59e0b" : color;
-    return `<div class="progress-track"><div class="progress-fill" style="width:${pct}%;background:${fill}"></div></div>`;
+    const doneCls = pct >= 100 ? " goal-complete" : "";
+    return `<div class="progress-track"><div class="progress-fill${doneCls}" style="width:${pct}%;background:${fill}"></div></div>`;
   }
 
   // =========================================================================
@@ -1809,12 +1987,14 @@
               ⚠️ มีรายการอาหารบางรายการในวันนี้ที่ยังไม่มีข้อมูลสารอาหารครบ (N/A) — ระบบไม่แปลงค่าที่ไม่ทราบเป็น 0 อัตโนมัติ กรุณากดแก้ไขฉลากในหน้า Food Database
             </div>` : ""}
 
-          <div class="card stack" style="gap:8px;font-size:12.5px">
+          <div class="card stack" style="gap:10px;font-size:12.5px">
             <div class="row-between">
-              <span>ใยอาหาร (Fiber): <b>${C.fmt(agg.totals.fiber, 1, "N/A")} g</b>${goal?.fiber ? ` / ${goal.fiber}g` : ""}</span>
-              <span>น้ำตาล: <b>${C.fmt(agg.totals.sugar, 1, "N/A")} g</b></span>
-              <span>โซเดียม: <b>${C.fmt(agg.totals.sodium, 0, "N/A")} mg</b></span>
-              <span>น้ำดื่มวันนี้: <b style="color:var(--info)">${C.fmt(C.dispWater(waterMl, state.settings.waterUnit), 0)} ${state.settings.waterUnit}</b></span>
+              <div class="row" style="gap:14px">
+                <span>ใยอาหาร (Fiber): <b>${C.fmt(agg.totals.fiber, 1, "N/A")} g</b>${goal?.fiber ? ` / ${goal.fiber}g` : ""}</span>
+                <span>น้ำตาล (จากอาหาร): <b>${C.fmt(agg.totals.sugar, 1, "N/A")} g</b></span>
+                <span>โซเดียม: <b>${C.fmt(agg.totals.sodium, 0, "N/A")} mg</b></span>
+              </div>
+              <span class="badge badge-raw" style="font-size:12px;padding:4px 10px">💧 น้ำดื่มเปล่า (0 kcal / 0g น้ำตาล): <b>${C.fmt(C.dispWater(waterMl, state.settings.waterUnit), 0)} ${state.settings.waterUnit}</b></span>
             </div>
             ${(() => {
               const dayWater = state.waterLogs.filter((w) => w.date === ui.selectedDate);
@@ -2537,7 +2717,16 @@
               <div class="field"><label>หน่วยน้ำดื่ม</label><select id="s-water"><option value="ml" ${s.waterUnit === "ml" ? "selected" : ""}>มิลลิลิตร (ml)</option><option value="oz" ${s.waterUnit === "oz" ? "selected" : ""}>ออนซ์ (oz)</option></select></div>
               <div class="field"><label>เวลาพักเริ่มต้น (วินาที)</label><input type="number" id="s-rest" value="${s.defaultRestSec}" min="0" step="15" /></div>
               <div class="field"><label>สูตรคำนวณ 1RM</label><select id="s-1rm"><option value="epley" ${s.oneRmFormula === "epley" ? "selected" : ""}>Epley</option><option value="brzycki" ${s.oneRmFormula === "brzycki" ? "selected" : ""}>Brzycki</option></select></div>
-              <div style="grid-column:1/-1;text-align:right"><button class="btn btn-primary btn-sm" type="submit">💾 บันทึกการตั้งค่า</button></div>
+              <div class="field"><label>เอฟเฟกต์พลุและ Motion ฉลองความสำเร็จ</label>
+                <select id="s-celeb">
+                  <option value="true" ${s.enableCelebrations !== false ? "selected" : ""}>เปิดใช้งาน (จุดพลุเมื่อ PR / Fat ลด / ครบเป้า)</option>
+                  <option value="false" ${s.enableCelebrations === false ? "selected" : ""}>ปิดเอฟเฟกต์ฉลอง</option>
+                </select>
+              </div>
+              <div style="grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <button class="btn btn-outline btn-sm" type="button" id="test-fireworks-btn">🎆 ทดสอบจุดพลุฉลอง</button>
+                <button class="btn btn-primary btn-sm" type="submit">💾 บันทึกการตั้งค่า</button>
+              </div>
             </form>
           </div>
 
@@ -2593,6 +2782,10 @@
       btn.classList.toggle("active", btn.dataset.module === ui.module);
     });
 
+    const viewKey = `${ui.module}:${ui.workoutTab}:${ui.nutritionTab}:${ui.bodyTab}`;
+    const viewChanged = viewKey !== lastViewKey;
+    lastViewKey = viewKey;
+
     const root = document.getElementById("app-root");
     if (ui.module === "dashboard") root.innerHTML = renderDashboard();
     else if (ui.module === "workout") root.innerHTML = renderWorkout();
@@ -2600,6 +2793,12 @@
     else if (ui.module === "body") root.innerHTML = renderBody();
     else if (ui.module === "analytics") root.innerHTML = renderAnalytics();
     else if (ui.module === "settings") root.innerHTML = renderSettings();
+
+    if (!viewChanged) {
+      root.querySelectorAll(".anim-page, .stagger-1, .stagger-2, .stagger-3, .stagger-4").forEach((el) => {
+        el.style.animation = "none";
+      });
+    }
 
     renderFloatingTimer();
     wireEvents();
@@ -2618,8 +2817,11 @@
 
     // Dashboard
     document.getElementById("dash-add-water")?.addEventListener("click", () => {
-      state.waterLogs.push({ id: uid("wt"), date: C.todayStr(), amountMl: 500 });
+      const today = C.todayStr();
+      const prev = dayNutrition(today);
+      state.waterLogs.push({ id: uid("wt"), date: today, amountMl: 500 });
       save(); render(); toast("💧 บันทึกน้ำดื่ม +500 ml แล้ว");
+      checkNutritionMilestones(today, prev.agg.totals.protein || 0, prev.waterMl);
     });
     document.getElementById("reopen-session-btn")?.addEventListener("click", () => {
       const sess = state.sessions.find((s) => s.id === ui.activeSessionId);
@@ -2877,10 +3079,34 @@
       const sess = state.sessions.find((s) => s.id === ui.activeSessionId);
       const st = sess?.sets.find((x) => x.id === b.dataset.toggleSet);
       if (!st) return;
+      const wasDone = st.completed;
+      // Check previous best weight for live PR celebration when lifting heavier!
+      let prevMaxW = 0;
+      if (!wasDone && C.isWorkingSet(st.setType) && st.weightKg > 0 && st.reps > 0) {
+        for (const sPrev of state.sessions) {
+          for (const ps of sPrev.sets || []) {
+            if (ps.id !== st.id && ps.exerciseId === st.exerciseId && ps.completed && C.isWorkingSet(ps.setType) && ps.weightKg > prevMaxW) {
+              prevMaxW = ps.weightKg;
+            }
+          }
+        }
+      }
       st.completed = !st.completed;
       save();
       render();
       if (st.completed && state.settings.defaultRestSec > 0) startRestTimer(state.settings.defaultRestSec);
+      if (st.completed && prevMaxW > 0 && st.weightKg > prevMaxW && C.isWorkingSet(st.setType) && st.reps > 0) {
+        const wu = state.settings.weightUnit;
+        const exName = allExercises().find((e) => e.id === st.exerciseId)?.name || "Exercise";
+        const diffDisp = C.dispWeight(st.weightKg - prevMaxW, wu);
+        launchCelebration({
+          mode: "fireworks",
+          tone: "gold",
+          emoji: "🎆",
+          title: `NEW PR! ยกหนักขึ้นกว่าเดิม!`,
+          subtitle: `${exName}: ${C.fmt(C.dispWeight(st.weightKg, wu), 1)} ${wu} × ${st.reps} (+${C.fmt(diffDisp, 1)} ${wu} จากสถิติเดิม)`
+        });
+      }
     }));
     root.querySelectorAll("[data-del-set]").forEach((b) => b.addEventListener("click", () => {
       const sess = state.sessions.find((s) => s.id === ui.activeSessionId);
@@ -2915,12 +3141,25 @@
       const sess = state.sessions.find((s) => s.id === ui.activeSessionId);
       if (!sess) return;
       const newPrs = C.detectPRs(sess.sets, state.prs, sess.date, state.settings.oneRmFormula);
+      const m = C.sessionMetrics(sess.sets);
+      const wu = state.settings.weightUnit;
       if (newPrs.length) {
         state.prs.push(...newPrs);
-        playBeep();
-        toast(`🏆 ยินดีด้วย! ทำลายสถิติส่วนตัว (PR) ใหม่ ${newPrs.length} รายการ!`);
+        launchCelebration({
+          mode: "fireworks",
+          tone: "gold",
+          emoji: "🏆",
+          title: `ทำลายสถิติส่วนตัว (PR) ใหม่ ${newPrs.length} รายการ!`,
+          subtitle: `Working Volume รวม ${C.fmt(C.dispWeight(m.workingVolumeKg, wu), 0)} ${wu} (${m.workingSets} เซต)`
+        });
       } else {
-        toast("✓ บันทึกการซ้อมเสร็จสมบูรณ์!");
+        launchCelebration({
+          mode: "confetti",
+          tone: "emerald",
+          emoji: "🔥",
+          title: "ซ้อมจบครบเซสชันแล้ว!",
+          subtitle: `${sess.title} · Volume รวม ${C.fmt(C.dispWeight(m.workingVolumeKg, wu), 0)} ${wu}`
+        });
       }
       sess.status = "completed";
       save(); render();
@@ -2937,8 +3176,10 @@
     document.getElementById("nutr-date-picker")?.addEventListener("change", (e) => { ui.selectedDate = e.target.value; render(); });
     root.querySelectorAll("[data-add-water]").forEach((b) => b.addEventListener("click", () => {
       const amt = Number(b.dataset.addWater);
+      const prev = dayNutrition(ui.selectedDate);
       state.waterLogs.push({ id: uid("wt"), date: ui.selectedDate, amountMl: amt });
       save(); render(); toast(`💧 บันทึกน้ำดื่ม +${amt} ml`);
+      checkNutritionMilestones(ui.selectedDate, prev.agg.totals.protein || 0, prev.waterMl);
     }));
 
     document.getElementById("copy-yesterday-btn")?.addEventListener("click", () => {
@@ -3018,6 +3259,7 @@
 
     document.getElementById("log-food-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
+      const prevDay = dayNutrition(ui.selectedDate);
       const meal = document.getElementById("lf-meal").value;
       const [kind, id] = ui.pickedItemKey.split(":");
       const qty = Number(document.getElementById("lf-qty").value);
@@ -3070,6 +3312,7 @@
           toast(`🍲 บันทึกเมนู ${rec.name} แล้ว`);
         }
         save(); render();
+        checkNutritionMilestones(ui.selectedDate, prevDay.agg.totals.protein || 0, prevDay.waterMl);
       } catch (err) {
         alert(err.message);
       }
@@ -3623,12 +3866,36 @@
         notes: document.getElementById("ib-notes").value.trim() || null
       };
       if (!Array.isArray(state.inbodyLogs)) state.inbodyLogs = [];
+      const prevInBody = [...state.inbodyLogs]
+        .filter((l) => l.id !== record.id && l.measuredAt < record.measuredAt)
+        .sort((a, b) => b.measuredAt.localeCompare(a.measuredAt))[0] || null;
       if (ui.inbodyEditId) {
         state.inbodyLogs = state.inbodyLogs.map((l) => (l.id === ui.inbodyEditId ? record : l));
         toast("✓ อัปเดตผล InBody เรียบร้อยแล้ว");
       } else {
         state.inbodyLogs.push(record);
         toast("🧬 บันทึกผล InBody ใหม่เรียบร้อยแล้ว");
+        if (prevInBody) {
+          const pbfDiff = record.pbfPct - prevInBody.pbfPct;
+          const smmDiff = record.smmKg - prevInBody.smmKg;
+          if (pbfDiff <= -0.2) {
+            launchCelebration({
+              mode: "fireworks",
+              tone: "emerald",
+              emoji: "🔥",
+              title: `แนวโน้ม % ไขมันลดลง ${Math.abs(pbfDiff).toFixed(1)} pp!`,
+              subtitle: `PBF ${prevInBody.pbfPct}% → ${record.pbfPct}%${smmDiff >= 0 ? ` · กล้ามเนื้อ (SMM) ${smmDiff > 0 ? `+${smmDiff.toFixed(1)} kg` : "คงที่"} (ผล BIA ขึ้นกับเงื่อนไขการวัด)` : ""}`
+            });
+          } else if (smmDiff >= 0.2) {
+            launchCelebration({
+              mode: "fireworks",
+              tone: "gold",
+              emoji: "💪",
+              title: `มวลกล้ามเนื้อ (SMM) เพิ่มขึ้น +${smmDiff.toFixed(1)} kg!`,
+              subtitle: `${prevInBody.smmKg} kg → ${record.smmKg} kg (ติดตามแนวโน้มระยะยาวร่วมกับแรงยก)`
+            });
+          }
+        }
       }
       ui.inbodyFormOpen = false; ui.inbodyEditId = null;
       save(); render();
@@ -3637,7 +3904,7 @@
       e.preventDefault();
       const wu = state.settings.weightUnit, lu = state.settings.lengthUnit;
       const fm = C.toKg(document.getElementById("b-fm").value, wu);
-      state.bodyMeasurements.push({
+      const newRec = {
         id: uid("bm"),
         date: document.getElementById("b-date").value,
         weightKg: C.toKg(document.getElementById("b-weight").value, wu),
@@ -3648,8 +3915,21 @@
         waistCm: C.toCm(document.getElementById("b-waist").value, lu),
         chestCm: C.toCm(document.getElementById("b-chest").value, lu),
         device: document.getElementById("b-device").value
-      });
+      };
+      const prevBfRec = [...state.bodyMeasurements]
+        .filter((m) => m.date < newRec.date && m.bodyFatPct != null)
+        .sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+      state.bodyMeasurements.push(newRec);
       save(); render(); toast("⚖️ บันทึกสัดส่วนร่างกายแล้ว");
+      if (prevBfRec && newRec.bodyFatPct != null && newRec.bodyFatPct <= prevBfRec.bodyFatPct - 0.2) {
+        launchCelebration({
+          mode: "fireworks",
+          tone: "emerald",
+          emoji: "🔥",
+          title: `% ไขมันลดลง ${(prevBfRec.bodyFatPct - newRec.bodyFatPct).toFixed(1)} pp!`,
+          subtitle: `${prevBfRec.bodyFatPct}% → ${newRec.bodyFatPct}% — ทำได้ดีมาก รักษาวินัยต่อไป!`
+        });
+      }
     });
     root.querySelectorAll("[data-del-body]").forEach((b) => b.addEventListener("click", () => {
       state.bodyMeasurements = state.bodyMeasurements.filter((m) => m.id !== b.dataset.delBody);
@@ -3695,7 +3975,19 @@
       state.settings.waterUnit = document.getElementById("s-water").value;
       state.settings.defaultRestSec = Number(document.getElementById("s-rest").value) || 90;
       state.settings.oneRmFormula = document.getElementById("s-1rm").value;
+      if (document.getElementById("s-celeb")) {
+        state.settings.enableCelebrations = document.getElementById("s-celeb").value === "true";
+      }
       save(); render(); toast("⚙️ บันทึกการตั้งค่าเรียบร้อยแล้ว");
+    });
+    document.getElementById("test-fireworks-btn")?.addEventListener("click", () => {
+      launchCelebration({
+        mode: "fireworks",
+        tone: "gold",
+        emoji: "🎆",
+        title: "NEW PR! ยกหนักขึ้นกว่าเดิม!",
+        subtitle: "ตัวอย่างเอฟเฟกต์พลุเมื่อทำลายสถิติ PR, % ไขมันลด หรือทำเป้าสำเร็จ"
+      });
     });
     document.getElementById("add-reminder-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -3743,6 +4035,8 @@
   });
   document.getElementById("undo-btn")?.addEventListener("click", performUndo);
   document.getElementById("redo-btn")?.addEventListener("click", performRedo);
+  document.getElementById("mobile-undo-btn")?.addEventListener("click", performUndo);
+  document.getElementById("mobile-redo-btn")?.addEventListener("click", performRedo);
   document.addEventListener("keydown", (e) => {
     const tag = (e.target?.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return;
@@ -3752,10 +4046,12 @@
       else performUndo();
     }
   });
-  document.getElementById("toggle-theme-btn")?.addEventListener("click", () => {
+  const toggleTheme = () => {
     state.settings.theme = state.settings.theme === "dark" ? "light" : "dark";
     save(); render();
-  });
+  };
+  document.getElementById("toggle-theme-btn")?.addEventListener("click", toggleTheme);
+  document.getElementById("mobile-theme-btn")?.addEventListener("click", toggleTheme);
   document.getElementById("quick-export-btn")?.addEventListener("click", exportBackup);
 
   updateUndoButtons();
