@@ -40,7 +40,7 @@
           <button class="btn btn-outline btn-sm" style="flex:1" id="redo-btn" disabled title="ทำซ้ำ">↪️ ทำซ้ำ</button>
         </div>
         <div style="display:flex;gap:6px">
-          <button class="btn btn-outline btn-sm" style="flex:1" id="toggle-theme-btn">🌓 ธีม</button>
+          <button class="btn btn-outline btn-sm" style="flex:1" id="toggle-theme-btn">🎨 ธีมสี</button>
           <button class="btn btn-outline btn-sm" style="flex:1" id="quick-export-btn">💾 สำรอง</button>
         </div>
       </div>
@@ -55,7 +55,7 @@
       <div class="row" style="gap:5px">
         <button class="btn btn-outline btn-sm" id="mobile-undo-btn" disabled title="ย้อนกลับ">↩️</button>
         <button class="btn btn-outline btn-sm" id="mobile-redo-btn" disabled title="ทำซ้ำ">↪️</button>
-        <button class="btn btn-outline btn-sm" id="mobile-theme-btn" title="สลับธีม">🌓</button>
+        <button class="btn btn-outline btn-sm" id="mobile-theme-btn" title="เปลี่ยนสีธีม">🎨</button>
       </div>
     </header>
 
@@ -63,7 +63,8 @@
     <main class="main" id="app-root"></main>
   </div>
 
-  <!-- Celebrations, Floating Rest Timer & Toasts -->
+  <!-- Theme Picker, Celebrations, Floating Rest Timer & Toasts -->
+  <div id="theme-popover-root"></div>
   <div id="celebration-root"></div>
   <div id="floating-timer-root"></div>
   <div id="toast-container" class="toast-container"></div>

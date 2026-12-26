@@ -111,9 +111,78 @@
     }
   }
 
+  const THEMES = [
+    { id: "dark", name: "Obsidian Dark", sub: "มืดพรีเมียม", dot: "linear-gradient(135deg,#0f172a,#10b981)", ringA: "#10b981", ringB: "#06b6d4", meta: "#070b14" },
+    { id: "light", name: "Clean Daylight", sub: "สว่างมินิมอล", dot: "linear-gradient(135deg,#f8fafc,#059669)", ringA: "#059669", ringB: "#0284c7", meta: "#f4f7fb" },
+    { id: "pastel-rose", name: "Sakura Rose", sub: "ชมพูพาสเทล", dot: "linear-gradient(135deg,#fbcfe8,#ec4899)", ringA: "#f472b6", ringB: "#fb7185", meta: "#fff5f8" },
+    { id: "pastel-lavender", name: "Lavender Cloud", sub: "ม่วงพาสเทล", dot: "linear-gradient(135deg,#ddd6fe,#8b5cf6)", ringA: "#a78bfa", ringB: "#c084fc", meta: "#f6f3ff" },
+    { id: "pastel-matcha", name: "Matcha Cream", sub: "มัทฉะพาสเทล", dot: "linear-gradient(135deg,#bbf7d0,#4d9a6d)", ringA: "#68b88a", ringB: "#4d9a6d", meta: "#f3f8f4" },
+    { id: "pastel-peach", name: "Peach Milk", sub: "พีชพาสเทล", dot: "linear-gradient(135deg,#fed7aa,#fb7185)", ringA: "#fb923c", ringB: "#fb7185", meta: "#fff7f1" }
+  ];
+
+  function currentThemeDef() {
+    return THEMES.find((t) => t.id === state.settings.theme) || THEMES[0];
+  }
+
+  function applyTheme(themeId) {
+    const def = THEMES.find((t) => t.id === themeId) || THEMES[0];
+    document.body.dataset.theme = def.id;
+    document.body.classList.toggle("light", def.id === "light");
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", def.meta);
+  }
+
+  function renderThemePopover() {
+    const mount = document.getElementById("theme-popover-root");
+    if (!mount) return;
+    if (!ui.themePickerOpen) {
+      mount.innerHTML = "";
+      return;
+    }
+    mount.innerHTML = `
+      <div class="theme-popover" id="theme-popover-box">
+        <div class="row-between">
+          <div>
+            <div style="font-weight:700;font-size:13.5px">🎨 เลือกโทนสีเว็บ</div>
+            <div style="font-size:11px;color:var(--muted)">มีทั้งโทนมืด สว่าง และพาสเทลละมุน</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="close-theme-popover">✕</button>
+        </div>
+        <div class="theme-grid">
+          ${THEMES.map((t) => `
+            <button type="button" class="theme-swatch-btn ${state.settings.theme === t.id ? "active" : ""}" data-pick-theme="${t.id}">
+              <span class="theme-dot" style="background:${t.dot}"></span>
+              <div>
+                <div style="line-height:1.2">${esc(t.name)}</div>
+                <div style="font-size:10.5px;opacity:0.75">${esc(t.sub)}</div>
+              </div>
+            </button>`).join("")}
+        </div>
+      </div>`;
+    document.getElementById("close-theme-popover")?.addEventListener("click", () => {
+      ui.themePickerOpen = false;
+      renderThemePopover();
+    });
+    mount.querySelectorAll("[data-pick-theme]").forEach((b) => b.addEventListener("click", () => {
+      state.settings.theme = b.dataset.pickTheme;
+      ui.themePickerOpen = false;
+      save();
+      render();
+      const picked = currentThemeDef();
+      toast(`🎨 เปลี่ยนเป็นธีม ${picked.name} (${picked.sub}) แล้ว`, false);
+    }));
+  }
+
   let state = loadState();
   let ui = {
     module: "dashboard",
+    themePickerOpen: false,
+    showAddExerciseForm: false,
+    showAddFoodForm: false,
+    showRecipeBuilder: false,
+    showBodyForm: false,
+    showBodyProfileForm: false,
+    showManualGoalForm: false,
     workoutTab: "hub", // hub | exercises | tools | program | session
     selectedProgramId: null,
     activeSessionId: null,
@@ -631,12 +700,13 @@
     const ratio = target && target > 0 ? Math.min(1, (consumed || 0) / target) : 0;
     const dash = ratio * circ;
     const isOver = target && consumed > target;
+    const tDef = currentThemeDef();
     return `
       <svg width="116" height="116" viewBox="0 0 116 116" style="flex-shrink:0">
         <defs>
           <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="${isOver ? "#f59e0b" : "#10b981"}" />
-            <stop offset="100%" stop-color="${isOver ? "#f43f5e" : "#06b6d4"}" />
+            <stop offset="0%" stop-color="${isOver ? "#f59e0b" : tDef.ringA}" />
+            <stop offset="100%" stop-color="${isOver ? "#f43f5e" : tDef.ringB}" />
           </linearGradient>
         </defs>
         <circle cx="58" cy="58" r="${r}" fill="none" stroke="currentColor" opacity="0.1" stroke-width="10" />
@@ -750,7 +820,7 @@
     const recentActs = Object.entries(state.activityLogs || {})
       .filter(([, v]) => v && (v.steps !== "" && v.steps != null || v.activeMin !== "" && v.activeMin != null || (v.note || "").trim() !== ""))
       .sort(([a], [b]) => b.localeCompare(a))
-      .slice(0, 5);
+      .slice(0, 3);
 
     const sortedBody = [...state.bodyMeasurements].sort((a, b) => a.date.localeCompare(b.date));
     const latestB = sortedBody[sortedBody.length - 1] || null;
@@ -965,6 +1035,16 @@
       });
       content = `
         <div class="stack">
+          <div class="row-between">
+            <div class="row" style="gap:6px">
+              ${EXERCISE_GROUPS.map((g) => {
+                const cnt = g.muscles ? allExercises().filter((e) => g.muscles.includes(e.primary)).length : allExercises().length;
+                return `<button type="button" class="btn btn-sm btn-pill ${ui.exGroup === g.id ? "btn-primary" : "btn-outline"}" data-ex-group="${g.id}">${esc(g.short)} (${cnt})</button>`;
+              }).join("")}
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="toggle-add-ex-btn">${ui.showAddExerciseForm ? "ปิดฟอร์ม" : "+ เพิ่มท่าเอง"}</button>
+          </div>
+          ${ui.showAddExerciseForm ? `
           <div class="card">
             <div class="card-title">เพิ่มท่าออกกำลังกายเอง (Custom Exercise)</div>
             <form id="add-exercise-form" class="grid grid-3" style="margin-top:10px">
@@ -981,13 +1061,7 @@
               <div class="field" style="grid-column:span 2"><label>วิธีเล่น / โน้ต</label><input id="ex-inst" placeholder="ทิปการโฟกัส..." /></div>
               <div style="grid-column:1/-1;text-align:right"><button class="btn btn-primary btn-sm" type="submit">+ บันทึกท่า</button></div>
             </form>
-          </div>
-          <div class="row" style="gap:6px">
-            ${EXERCISE_GROUPS.map((g) => {
-              const cnt = g.muscles ? allExercises().filter((e) => g.muscles.includes(e.primary)).length : allExercises().length;
-              return `<button type="button" class="btn btn-sm btn-pill ${ui.exGroup === g.id ? "btn-primary" : "btn-outline"}" data-ex-group="${g.id}">${esc(g.short)} (${cnt})</button>`;
-            }).join("")}
-          </div>
+          </div>` : ""}
           <div class="row">
             <input id="ex-search-input" value="${esc(ui.exSearch)}" placeholder="🔍 ค้นหาชื่อท่าไทย/อังกฤษ เช่น อกบน, สควอท, ฮิปทรัสต์, lat..." style="flex:2;min-width:200px" />
             <select id="ex-muscle-filter" style="flex:1;min-width:150px">
@@ -1323,19 +1397,35 @@
         return mQ && mC && mS && mN;
       });
       const editFood = ui.editingFoodId ? foods.find((x) => x.id === ui.editingFoodId) : null;
+      const foodFormOpen = ui.showAddFoodForm || !!editFood;
 
       content = `
         <div class="stack">
+          <div class="row">
+            <input id="food-db-search" value="${esc(ui.foodSearch)}" placeholder="🔍 ค้นหาชื่อไทย/อังกฤษ/แบรนด์ เช่น Soy Protein, ROZA, อกไก่ดิบ, ปลานิล..." style="flex:2;min-width:200px" />
+            <select id="food-db-cat" style="flex:1;min-width:150px">${REF.foodCategories.map((c) => `<option value="${c.id}" ${ui.foodCat === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+            <select id="food-db-state" style="flex:1;min-width:120px">
+              <option value="all" ${ui.foodStateFilter === "all" ? "selected" : ""}>ทุกสถานะ</option>
+              <option value="raw" ${ui.foodStateFilter === "raw" ? "selected" : ""}>ดิบ (RAW)</option>
+              <option value="cooked" ${ui.foodStateFilter === "cooked" ? "selected" : ""}>สุก (COOKED)</option>
+              <option value="packaged" ${ui.foodStateFilter === "packaged" ? "selected" : ""}>บรรจุภัณฑ์</option>
+              <option value="restaurant" ${ui.foodStateFilter === "restaurant" ? "selected" : ""}>ร้านอาหาร</option>
+            </select>
+            <button class="btn btn-sm ${ui.foodNeedsDataOnly ? "btn-primary" : "btn-outline"}" id="food-needs-data-toggle">⚠️ รอฉลาก (${needsDataCount})</button>
+            <button type="button" class="btn btn-primary btn-sm" id="toggle-add-food-btn">${foodFormOpen ? "ปิดฟอร์ม" : "+ เพิ่มอาหารเอง"}</button>
+          </div>
+
+          ${foodFormOpen ? `
           <div class="card">
             <div class="row-between">
               <div>
                 <div class="card-title">${editFood ? `✏️ แก้ไขข้อมูลอาหาร: ${esc(editFood.name)}` : "➕ เพิ่มรายการอาหารใหม่ (Personal Food Database)"}</div>
-                <div class="card-sub">กรอกตามฉลากผลิตภัณฑ์หรือค่าชั่งตวงจริง · ช่องที่ไม่ทราบค่าให้เว้นว่างไว้ (เก็บเป็น N/A ไม่แปลงเป็น 0) · การแก้ไขจะไม่กระทบประวัติการกินในอดีต</div>
+                <div class="card-sub">กรอกตามฉลากผลิตภัณฑ์หรือค่าชั่งตวงจริง · ช่องที่ไม่ทราบค่าให้เว้นว่างไว้ (เก็บเป็น N/A ไม่แปลงเป็น 0) · การแก้ไขไม่กระทบประวัติเก่า</div>
               </div>
-              ${editFood ? `<div class="row">
-                ${editFood.isOverridden ? `<button class="btn btn-outline btn-sm" id="reset-food-override-btn" data-food-id="${editFood.id}">รีเซ็ตค่าเริ่มต้น</button>` : ""}
-                <button class="btn btn-ghost btn-sm" id="cancel-edit-food-btn">ยกเลิกการแก้ไข</button>
-              </div>` : ""}
+              <div class="row">
+                ${editFood?.isOverridden ? `<button class="btn btn-outline btn-sm" id="reset-food-override-btn" data-food-id="${editFood.id}">รีเซ็ตค่าเริ่มต้น</button>` : ""}
+                <button class="btn btn-ghost btn-sm" id="cancel-edit-food-btn">${editFood ? "ยกเลิกการแก้ไข" : "ปิด"}</button>
+              </div>
             </div>
             <form id="add-food-form" class="grid grid-4" style="gap:10px">
               <div class="field" style="grid-column:span 2"><label>ชื่ออาหาร (ไทย/อังกฤษ) *</label><input id="fd-name" required value="${esc(editFood?.name || "")}" placeholder="เช่น อกไก่เซเว่น / ปลากระป๋องโรซ่า" /></div>
@@ -1367,20 +1457,7 @@
                 <button class="btn btn-primary btn-sm" type="submit">${editFood ? "💾 บันทึกการแก้ไขอาหาร" : "+ เพิ่มเข้าคลังอาหาร"}</button>
               </div>
             </form>
-          </div>
-
-          <div class="row">
-            <input id="food-db-search" value="${esc(ui.foodSearch)}" placeholder="🔍 ค้นหาชื่อไทย/อังกฤษ/แบรนด์ เช่น Soy Protein, ROZA, อกไก่ดิบ, ปลานิล, ภูเขาทอง..." style="flex:2;min-width:220px" />
-            <select id="food-db-cat" style="flex:1;min-width:160px">${REF.foodCategories.map((c) => `<option value="${c.id}" ${ui.foodCat === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
-            <select id="food-db-state" style="flex:1;min-width:130px">
-              <option value="all" ${ui.foodStateFilter === "all" ? "selected" : ""}>ทุกสถานะ</option>
-              <option value="raw" ${ui.foodStateFilter === "raw" ? "selected" : ""}>ดิบ (RAW)</option>
-              <option value="cooked" ${ui.foodStateFilter === "cooked" ? "selected" : ""}>สุก (COOKED)</option>
-              <option value="packaged" ${ui.foodStateFilter === "packaged" ? "selected" : ""}>บรรจุภัณฑ์</option>
-              <option value="restaurant" ${ui.foodStateFilter === "restaurant" ? "selected" : ""}>ร้านอาหาร</option>
-            </select>
-            <button class="btn btn-sm ${ui.foodNeedsDataOnly ? "btn-primary" : "btn-outline"}" id="food-needs-data-toggle">⚠️ รอข้อมูลฉลาก (${needsDataCount})</button>
-          </div>
+          </div>` : ""}
 
           <div class="card table-wrap">
             <div class="card-sub" style="margin-bottom:8px">แสดง <b>${filteredFoods.length}</b> จากทั้งหมด ${foods.length} รายการ</div>
@@ -1487,15 +1564,19 @@
       content = `
         <div class="stack">
           <div class="card stack" style="gap:10px">
-            <div>
-              <div class="card-title">⚡ เมนูประจำที่กินซ้ำได้ — สร้างจากเทมเพลตใน 1 คลิก</div>
-              <div class="card-sub" style="margin:0">คำนวณจากวัตถุดิบจริงใน Food Database แยกดิบ/สุกถูกต้อง และแก้ไขจำนวน Serving ได้</div>
+            <div class="row-between">
+              <div>
+                <div class="card-title">⚡ เมนูประจำที่กินซ้ำได้ — เพิ่มจากเทมเพลตใน 1 คลิก</div>
+                <div class="card-sub" style="margin:0">คำนวณจากวัตถุดิบจริงใน Food Database แยกดิบ/สุกถูกต้อง และปรับ Serving ได้</div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="toggle-recipe-builder-btn">${ui.showRecipeBuilder ? "ปิดตัวสร้างสูตร" : "+ สร้างสูตรอาหารเอง"}</button>
             </div>
             <div class="row" style="gap:8px">
               ${REF.starterRecipes.map((sr, idx) => `<button class="btn btn-outline btn-sm btn-pill" data-add-starter-rec="${idx}">+ ${esc(sr.name.split(" (")[0])}</button>`).join("")}
             </div>
           </div>
 
+          ${ui.showRecipeBuilder ? `
           <div class="card stack">
             <div>
               <div class="card-title">🍲 สร้างเมนูอาหาร / สูตรอาหารใหม่ (Recipe Builder)</div>
@@ -1526,7 +1607,7 @@
               </div>
               <div style="text-align:right"><button class="btn btn-primary btn-sm" id="save-recipe-btn">💾 บันทึกเป็น Saved Meal</button></div>
             ` : `<div class="card-sub">เพิ่มวัตถุดิบอย่างน้อย 1 รายการเพื่อดูสรุปสารอาหารรวมและต่อเสิร์ฟ</div>`}
-          </div>
+          </div>` : ""}
 
           <div class="row-between">
             <div class="card-title" style="margin:0">เมนูที่บันทึกไว้ (${state.recipes.length})</div>
@@ -1629,17 +1710,30 @@
         .slice()
         .sort((a, b) => (b.effectiveFrom || "").localeCompare(a.effectiveFrom || "") || (b.createdAt || "").localeCompare(a.createdAt || ""));
 
+      const profileComplete = !!(s.sex && s.age && s.heightCm && s.defaultWeightKg && s.activityLevel);
+      const profileFormOpen = !profileComplete || ui.showBodyProfileForm;
+
       content = `
         <div class="stack">
           <!-- SECTION A: BODY PROFILE -->
           <div class="card stack" style="gap:12px">
             <div class="row-between">
               <div>
-                <div class="card-title" style="margin:0">A. BODY PROFILE — ข้อมูลร่างกายและกิจกรรม (เฉพาะบัญชีนี้)</div>
-                <div class="card-sub" style="margin:2px 0 0">รองรับผู้ใช้ทุกกลุ่ม ไม่มีค่าตายตัวแทนคุณ · การบันทึก Body Profile จะไม่เขียนทับเป้าหมายที่ใช้อยู่จริงโดยอัตโนมัติ</div>
+                <div class="card-title" style="margin:0">A. BODY PROFILE — ข้อมูลร่างกายและกิจกรรม</div>
+                ${!profileFormOpen ? `
+                  <div class="card-sub" style="margin:4px 0 0">
+                    <b>${s.sex === "female" ? "หญิง" : "ชาย"}</b> · อายุ <b>${s.age} ปี</b> · สูง <b>${s.heightCm} cm</b> · หนัก <b>${s.defaultWeightKg} kg</b>
+                    ${s.bodyFatPct ? ` · BF <b>${s.bodyFatPct}%</b>` : ""}${s.measuredBmr ? ` · BMR เครื่อง <b>${s.measuredBmr}</b>` : ""}
+                    · <b>${esc(C.ACTIVITY_LEVELS.find((a) => a.id === s.activityLevel)?.label || s.activityLevel)}</b>
+                  </div>` : `
+                  <div class="card-sub" style="margin:2px 0 0">รองรับผู้ใช้ทุกกลุ่ม ไม่มีค่าตายตัวแทนคุณ · การบันทึก Body Profile จะไม่เขียนทับ Active Goal อัตโนมัติ</div>`}
               </div>
-              ${(latestInBody || latestBody) ? `<button type="button" class="btn btn-outline btn-sm" id="sync-profile-body-btn">🔄 ดึงน้ำหนัก/%ไขมัน/BMR ล่าสุดจากบันทึกสัดส่วน</button>` : ""}
+              <div class="row" style="gap:6px">
+                ${(latestInBody || latestBody) ? `<button type="button" class="btn btn-outline btn-sm" id="sync-profile-body-btn">🔄 ดึงค่าล่าสุด</button>` : ""}
+                ${profileComplete ? `<button type="button" class="btn btn-outline btn-sm" id="toggle-body-profile-btn">${profileFormOpen ? "ซ่อนฟอร์ม" : "✏️ แก้ไขโปรไฟล์"}</button>` : ""}
+              </div>
             </div>
+            ${profileFormOpen ? `
             <form id="body-profile-form" class="grid grid-4" style="gap:10px">
               <div class="field"><label>เพศสำหรับสูตร BMR (Biological Sex) *</label>
                 <select id="bp-sex">
@@ -1682,7 +1776,7 @@
             </form>
             <div style="font-size:11.5px;color:var(--muted)">
               ℹ️ <b>หมายเหตุ Activity Factor:</b> เป็นค่าประมาณการทางสถิติ ไม่ใช่การวัดพลังงานจริง <b>ห้ามนำแคลอรี่จากการออกกำลังกายมาบวกซ้ำ</b> หากระดับกิจกรรมที่เลือกได้รวมการซ้อมเหล่านั้นไว้แล้ว
-            </div>
+            </div>` : ""}
           </div>
 
           <!-- SECTION B: TDEE CALCULATOR & RECOMMENDATION ENGINE -->
@@ -2543,6 +2637,7 @@
             <h1 class="page-title">สัดส่วนร่างกาย (Body Progress)</h1>
             <p class="page-sub">แยกค่าที่วัดจริง (M) ออกจากค่าคำนวณ (C) พร้อมเตือนเมื่อเปรียบเทียบข้ามอุปกรณ์</p>
           </div>
+          <button type="button" class="btn btn-primary btn-sm" id="toggle-body-form-btn">${ui.showBodyForm ? "ปิดฟอร์ม" : "+ บันทึกสัดส่วนใหม่"}</button>
         </div>
         <div class="tabs">
           <button class="tab-btn" data-btab="inbody">🧬 InBody Analytics (${(state.inbodyLogs || []).length})</button>
@@ -2550,6 +2645,7 @@
           <button class="tab-btn" data-btab="photos">📷 รูปความก้าวหน้า (${state.progressPhotos.length})</button>
         </div>
         <div class="stack">
+          ${ui.showBodyForm ? `
           <div class="card">
             <div class="card-title">บันทึกสัดส่วนร่างกายใหม่</div>
             <form id="add-body-form" class="grid grid-4" style="gap:10px;margin-top:8px">
@@ -2565,7 +2661,7 @@
               </div>
               <div style="grid-column:1/-1;text-align:right"><button class="btn btn-primary btn-sm" type="submit">+ บันทึกสัดส่วน</button></div>
             </form>
-          </div>
+          </div>` : ""}
 
           <div class="row">
             ${["7d", "30d", "90d", "6m", "1y", "all"].map((rk) => `<button class="btn btn-sm btn-pill ${ui.bodyRange === rk ? "btn-primary" : "btn-outline"}" data-brange="${rk}">${rk.toUpperCase()}</button>`).join("")}
@@ -2706,6 +2802,21 @@
         </div>
         <div class="stack">
           <div class="card">
+            <div class="card-title">🎨 ธีมสีเว็บไซต์ (Multi-Theme &amp; Pastel Palettes)</div>
+            <div class="card-sub">เลือกโทนสีที่ชอบได้ทันที — มีทั้งโทนมืดพรีเมียม สว่างมินิมอล และโทนพาสเทลละมุน 4 สไตล์</div>
+            <div class="grid grid-3" style="gap:10px">
+              ${THEMES.map((t) => `
+                <button type="button" class="theme-swatch-btn ${s.theme === t.id ? "active" : ""}" data-settings-theme="${t.id}" style="padding:11px 12px">
+                  <span class="theme-dot" style="background:${t.dot};width:24px;height:24px"></span>
+                  <div>
+                    <div style="font-weight:700">${esc(t.name)}</div>
+                    <div style="font-size:11px;opacity:0.78">${esc(t.sub)}</div>
+                  </div>
+                </button>`).join("")}
+            </div>
+          </div>
+
+          <div class="card">
             <div class="card-title">ตั้งค่าหน่วยวัดและระบบ</div>
             <form id="settings-form" class="grid grid-3" style="gap:10px;margin-top:10px">
               <div class="field"><label>ชื่อผู้ใช้</label><input id="s-name" value="${esc(s.displayName)}" /></div>
@@ -2777,7 +2888,7 @@
   }
 
   function render() {
-    document.body.classList.toggle("light", state.settings.theme === "light");
+    applyTheme(state.settings.theme);
     document.querySelectorAll("[data-module]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.module === ui.module);
     });
@@ -2801,6 +2912,7 @@
     }
 
     renderFloatingTimer();
+    renderThemePopover();
     wireEvents();
   }
 
@@ -2929,6 +3041,34 @@
       render();
     }));
 
+    document.getElementById("toggle-add-ex-btn")?.addEventListener("click", () => {
+      ui.showAddExerciseForm = !ui.showAddExerciseForm;
+      render();
+    });
+    document.getElementById("toggle-add-food-btn")?.addEventListener("click", () => {
+      if (ui.editingFoodId) ui.editingFoodId = null;
+      ui.showAddFoodForm = !ui.showAddFoodForm;
+      render();
+    });
+    document.getElementById("toggle-recipe-builder-btn")?.addEventListener("click", () => {
+      ui.showRecipeBuilder = !ui.showRecipeBuilder;
+      render();
+    });
+    document.getElementById("toggle-body-form-btn")?.addEventListener("click", () => {
+      ui.showBodyForm = !ui.showBodyForm;
+      render();
+    });
+    document.getElementById("toggle-body-profile-btn")?.addEventListener("click", () => {
+      ui.showBodyProfileForm = !ui.showBodyProfileForm;
+      render();
+    });
+    root.querySelectorAll("[data-settings-theme]").forEach((b) => b.addEventListener("click", () => {
+      state.settings.theme = b.dataset.settingsTheme;
+      save(); render();
+      const picked = currentThemeDef();
+      toast(`🎨 เปลี่ยนเป็นธีม ${picked.name} (${picked.sub}) แล้ว`, false);
+    }));
+
     document.getElementById("add-exercise-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
       state.customExercises.push({
@@ -2943,6 +3083,7 @@
         instructions: document.getElementById("ex-inst").value.trim(),
         isRef: false
       });
+      ui.showAddExerciseForm = false;
       save(); render(); toast("✓ เพิ่มท่าออกกำลังกายใหม่แล้ว");
     });
 
@@ -3481,7 +3622,9 @@
       window.scrollTo({ top: 0, behavior: "smooth" });
     }));
     document.getElementById("cancel-edit-food-btn")?.addEventListener("click", () => {
-      ui.editingFoodId = null; render();
+      ui.editingFoodId = null;
+      ui.showAddFoodForm = false;
+      render();
     });
     document.getElementById("reset-food-override-btn")?.addEventListener("click", (e) => {
       const fid = e.target.dataset.foodId;
@@ -3525,6 +3668,7 @@
           state.foodOverrides[ui.editingFoodId] = fields;
         }
         ui.editingFoodId = null;
+        ui.showAddFoodForm = false;
         save(); render(); toast("💾 บันทึกการแก้ไขข้อมูลอาหารแล้ว (ประวัติเก่าไม่ถูกเปลี่ยนแปลง)");
       } else {
         state.customFoods.push({
@@ -3534,6 +3678,7 @@
           createdAt: nowIso,
           isRef: false
         });
+        ui.showAddFoodForm = false;
         save(); render(); toast("✓ เพิ่มรายการอาหารใหม่เข้าคลังแล้ว");
       }
     });
@@ -3585,6 +3730,7 @@
       ui.recDraftName = "";
       ui.recDraftServings = 1;
       ui.recDraftCookedW = "";
+      ui.showRecipeBuilder = false;
       save(); render(); toast("🍲 บันทึกเมนูเข้า Saved Meals แล้ว");
     });
     document.getElementById("rec-log-meal")?.addEventListener("change", (e) => { ui.recipeLogMeal = e.target.value; });
@@ -3681,6 +3827,7 @@
         ui.calcGoalType = state.settings.primaryGoal;
         ui.calcIntensity = C.GOAL_PRESETS[state.settings.primaryGoal].defaultIntensity;
       }
+      ui.showBodyProfileForm = false;
       save(); render(); toast("💾 บันทึก Body Profile เรียบร้อยแล้ว (Active Goal เดิมไม่ถูกเปลี่ยนแปลง)");
     });
 
@@ -3920,6 +4067,7 @@
         .filter((m) => m.date < newRec.date && m.bodyFatPct != null)
         .sort((a, b) => b.date.localeCompare(a.date))[0] || null;
       state.bodyMeasurements.push(newRec);
+      ui.showBodyForm = false;
       save(); render(); toast("⚖️ บันทึกสัดส่วนร่างกายแล้ว");
       if (prevBfRec && newRec.bodyFatPct != null && newRec.bodyFatPct <= prevBfRec.bodyFatPct - 0.2) {
         launchCelebration({
@@ -4046,12 +4194,21 @@
       else performUndo();
     }
   });
-  const toggleTheme = () => {
-    state.settings.theme = state.settings.theme === "dark" ? "light" : "dark";
-    save(); render();
+  const toggleThemePicker = (e) => {
+    e.stopPropagation();
+    ui.themePickerOpen = !ui.themePickerOpen;
+    renderThemePopover();
   };
-  document.getElementById("toggle-theme-btn")?.addEventListener("click", toggleTheme);
-  document.getElementById("mobile-theme-btn")?.addEventListener("click", toggleTheme);
+  document.getElementById("toggle-theme-btn")?.addEventListener("click", toggleThemePicker);
+  document.getElementById("mobile-theme-btn")?.addEventListener("click", toggleThemePicker);
+  document.addEventListener("click", (e) => {
+    if (!ui.themePickerOpen) return;
+    const pop = document.getElementById("theme-popover-box");
+    if (pop && !pop.contains(e.target)) {
+      ui.themePickerOpen = false;
+      renderThemePopover();
+    }
+  });
   document.getElementById("quick-export-btn")?.addEventListener("click", exportBackup);
 
   updateUndoButtons();

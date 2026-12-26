@@ -30,7 +30,8 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-body.light {
+body.light,
+body[data-theme="light"] {
   --bg: #f4f7fb;
   --bg-glow: radial-gradient(circle at 12% 0%, rgba(16, 185, 129, 0.09), transparent 45%),
              radial-gradient(circle at 90% 10%, rgba(14, 165, 233, 0.08), transparent 40%);
@@ -43,6 +44,7 @@ body.light {
   --muted: #64748b;
   --brand: #059669;
   --brand-2: #0284c7;
+  --brand-grad: linear-gradient(135deg, #10b981 0%, #059669 55%, #0284c7 100%);
   --brand-soft: #ecfdf5;
   --danger: #e11d48;
   --danger-soft: #ffe4e6;
@@ -53,6 +55,114 @@ body.light {
   --violet: #7c3aed;
   --shadow-card: 0 6px 24px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --shadow-hover: 0 14px 32px rgba(5, 150, 105, 0.12);
+}
+
+/* 🌸 Pastel Sakura Rose — Soft Blush Pink Wellness Theme */
+body[data-theme="pastel-rose"] {
+  --bg: #fff5f8;
+  --bg-glow: radial-gradient(circle at 14% 0%, rgba(244, 114, 182, 0.22), transparent 46%),
+             radial-gradient(circle at 88% 12%, rgba(251, 146, 180, 0.18), transparent 42%);
+  --surface: rgba(255, 255, 255, 0.88);
+  --surface-solid: #ffffff;
+  --surface-alt: #fdf0f5;
+  --border: rgba(219, 39, 119, 0.12);
+  --border-strong: rgba(219, 39, 119, 0.24);
+  --text: #3d1c2e;
+  --muted: #8a5a73;
+  --brand: #ec4899;
+  --brand-2: #fb7185;
+  --brand-grad: linear-gradient(135deg, #f472b6 0%, #ec4899 55%, #fb7185 100%);
+  --brand-soft: #fce7f3;
+  --danger: #e11d48;
+  --danger-soft: #ffe4e6;
+  --warning: #d97706;
+  --warning-soft: #fef3c7;
+  --info: #a855f7;
+  --info-soft: #f3e8ff;
+  --violet: #c084fc;
+  --shadow-card: 0 8px 26px rgba(236, 72, 153, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-hover: 0 14px 34px rgba(236, 72, 153, 0.15);
+}
+
+/* 💜 Pastel Lavender Cloud — Dreamy Soft Lilac Theme */
+body[data-theme="pastel-lavender"] {
+  --bg: #f6f3ff;
+  --bg-glow: radial-gradient(circle at 12% 0%, rgba(167, 139, 250, 0.24), transparent 46%),
+             radial-gradient(circle at 88% 14%, rgba(244, 114, 182, 0.15), transparent 42%);
+  --surface: rgba(255, 255, 255, 0.88);
+  --surface-solid: #ffffff;
+  --surface-alt: #f2edff;
+  --border: rgba(124, 58, 237, 0.12);
+  --border-strong: rgba(124, 58, 237, 0.24);
+  --text: #271c45;
+  --muted: #6f6294;
+  --brand: #8b5cf6;
+  --brand-2: #c084fc;
+  --brand-grad: linear-gradient(135deg, #a78bfa 0%, #8b5cf6 55%, #c084fc 100%);
+  --brand-soft: #ede9fe;
+  --danger: #e11d48;
+  --danger-soft: #ffe4e6;
+  --warning: #d97706;
+  --warning-soft: #fef3c7;
+  --info: #38bdf8;
+  --info-soft: #e0f2fe;
+  --violet: #a855f7;
+  --shadow-card: 0 8px 26px rgba(139, 92, 246, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-hover: 0 14px 34px rgba(139, 92, 246, 0.16);
+}
+
+/* 🍵 Pastel Matcha Cream — Cozy Organic Sage Theme */
+body[data-theme="pastel-matcha"] {
+  --bg: #f3f8f4;
+  --bg-glow: radial-gradient(circle at 14% 0%, rgba(110, 231, 183, 0.22), transparent 46%),
+             radial-gradient(circle at 88% 12%, rgba(253, 224, 71, 0.14), transparent 40%);
+  --surface: rgba(255, 255, 255, 0.90);
+  --surface-solid: #ffffff;
+  --surface-alt: #ebf4ed;
+  --border: rgba(77, 154, 109, 0.14);
+  --border-strong: rgba(77, 154, 109, 0.26);
+  --text: #1c3326;
+  --muted: #5b7867;
+  --brand: #4d9a6d;
+  --brand-2: #68b88a;
+  --brand-grad: linear-gradient(135deg, #68b88a 0%, #4d9a6d 55%, #3b855c 100%);
+  --brand-soft: #e6f4ea;
+  --danger: #e11d48;
+  --danger-soft: #ffe4e6;
+  --warning: #d97706;
+  --warning-soft: #fef3c7;
+  --info: #0ea5e9;
+  --info-soft: #e0f2fe;
+  --violet: #8b5cf6;
+  --shadow-card: 0 8px 26px rgba(77, 154, 109, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-hover: 0 14px 34px rgba(77, 154, 109, 0.15);
+}
+
+/* 🍑 Pastel Peach Milk — Warm Coral & Cream Theme */
+body[data-theme="pastel-peach"] {
+  --bg: #fff7f1;
+  --bg-glow: radial-gradient(circle at 15% 0%, rgba(251, 146, 60, 0.20), transparent 46%),
+             radial-gradient(circle at 88% 12%, rgba(244, 114, 182, 0.16), transparent 42%);
+  --surface: rgba(255, 255, 255, 0.90);
+  --surface-solid: #ffffff;
+  --surface-alt: #fef0e6;
+  --border: rgba(234, 88, 12, 0.12);
+  --border-strong: rgba(234, 88, 12, 0.24);
+  --text: #3d2217;
+  --muted: #8a6453;
+  --brand: #f97316;
+  --brand-2: #fb7185;
+  --brand-grad: linear-gradient(135deg, #fb923c 0%, #f97316 55%, #fb7185 100%);
+  --brand-soft: #ffedd5;
+  --danger: #e11d48;
+  --danger-soft: #ffe4e6;
+  --warning: #d97706;
+  --warning-soft: #fef3c7;
+  --info: #0ea5e9;
+  --info-soft: #e0f2fe;
+  --violet: #a855f7;
+  --shadow-card: 0 8px 26px rgba(249, 115, 22, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --shadow-hover: 0 14px 34px rgba(249, 115, 22, 0.15);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -456,6 +566,60 @@ tbody tr:hover { background: var(--surface-alt); }
 .celebration-banner.aqua {
   border-color: rgba(56, 189, 248, 0.78);
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45), 0 0 28px rgba(56, 189, 248, 0.28);
+}
+
+/* ---- THEME PICKER POPOVER & SWATCHES ---- */
+.theme-popover {
+  position: fixed;
+  z-index: 220;
+  top: 62px;
+  right: 16px;
+  width: min(92vw, 310px);
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+  animation: popIn 0.22s var(--ease) both;
+}
+@media (min-width: 961px) {
+  .theme-popover {
+    top: auto;
+    right: auto;
+    left: 268px;
+    bottom: 18px;
+  }
+}
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.theme-swatch-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.18s var(--ease);
+}
+.theme-swatch-btn:hover { transform: translateY(-1px); border-color: var(--brand); }
+.theme-swatch-btn.active { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+.theme-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 99px;
+  flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
 }
 .celebration-emoji {
   font-size: 28px;
