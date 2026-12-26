@@ -994,6 +994,219 @@ window.CALC = (() => {
     );
   }
 
+  // ---- DAILY ACTIVITY BURN & BMR / DAILY ENERGY BALANCE EVALUATION ----
+  // Standard MET estimates (Compendium of Physical Activities). Always labeled as estimates.
+  const ACTIVITY_PRESETS = [
+    { id: "brisk_walk", label: "🚶 เดินเร็ว / เดินชัน (Brisk / Incline Walk)", met: 4.5 },
+    { id: "jogging", label: "🏃 วิ่งจ็อกกิ้ง (Jogging)", met: 7.5 },
+    { id: "cycling", label: "🚴 ปั่นจักรยาน (Cycling)", met: 6.8 },
+    { id: "swimming", label: "🏊 ว่ายน้ำ (Swimming)", met: 7.0 },
+    { id: "weights", label: "🏋️ เวทเทรนนิ่ง (Weight Training)", met: 5.0 },
+    { id: "hiit", label: "🔥 HIIT / คาร์ดิโอหนัก (HIIT)", met: 8.5 },
+    { id: "yoga_pilates", label: "🧘 โยคะ / พิลาทิส / ยืดเหยียด", met: 3.0 },
+    { id: "sports", label: "🏸 กีฬา (แบดมินตัน / บาส / ฟุตบอล)", met: 6.5 },
+    { id: "housework", label: "🧹 งานบ้าน / เดินทำงานหนัก", met: 3.3 },
+    { id: "custom_kcal", label: "⌚ กรอกแคลอรี่เอง (เช่น จากนาฬิกา)", met: null }
+  ];
+
+  function calcActivityItemKcal(item, weightKg) {
+    if (!item) return 0;
+    if (item.customKcal != null && Number.isFinite(Number(item.customKcal)) && Number(item.customKcal) > 0) {
+      return Math.round(Number(item.customKcal));
+    }
+    const mins = Number(item.minutes) || 0;
+    const preset = ACTIVITY_PRESETS.find((p) => p.id === item.type);
+    const met = item.met != null ? Number(item.met) : preset?.met ?? 4.5;
+    if (mins <= 0 || !met || !weightKg || weightKg <= 0) return 0;
+    // Standard MET formula: kcal = MET × weight(kg) × hours
+    return Math.round(met * weightKg * (mins / 60));
+  }
+
+  function calcDailyActivityBurn(activityLog, weightKg) {
+    if (!activityLog) {
+      return { totalBurnKcal: 0, exerciseBurnKcal: 0, extraStepsBurnKcal: 0, extraSteps: 0, totalMinutes: 0, hasWeight: !!(weightKg && weightKg > 0) };
+    }
+    const wt = weightKg && Number(weightKg) > 0 ? Number(weightKg) : null;
+    const list = Array.isArray(activityLog.activities) ? activityLog.activities : [];
+    let exerciseBurnKcal = 0;
+    let totalMinutes = 0;
+
+    for (const item of list) {
+      exerciseBurnKcal += calcActivityItemKcal(item, wt);
+      totalMinutes += Number(item.minutes) || 0;
+    }
+
+    // Legacy activeMin support when no structured activities logged yet
+    const legacyMin = Number(activityLog.activeMin) || 0;
+    if (list.length === 0 && legacyMin > 0) {
+      totalMinutes = legacyMin;
+      if (wt) exerciseBurnKcal += Math.round(5.0 * wt * (legacyMin / 60));
+    }
+
+    // Extra steps above everyday baseline (6,000 steps): ~0.04 kcal/step scaled by weight/70
+    const steps = Number(activityLog.steps) || 0;
+    const extraSteps = Math.max(0, steps - 6000);
+    const extraStepsBurnKcal = wt && extraSteps > 0 ? Math.round(extraSteps * 0.04 * (wt / 70)) : 0;
+
+    return {
+      totalBurnKcal: exerciseBurnKcal + extraStepsBurnKcal,
+      exerciseBurnKcal,
+      extraStepsBurnKcal,
+      extraSteps,
+      totalMinutes,
+      hasWeight: !!wt
+    };
+  }
+
+  function evaluateDailyEnergyBalance({ consumedCalories, bmr = null, activeGoal = null, activityLog = null, weightKg = null }) {
+    const consumed = consumedCalories !== null && consumedCalories !== undefined ? Number(consumedCalories) : null;
+    const bmrNum = bmr !== null && bmr !== undefined && Number(bmr) > 0 ? Math.round(Number(bmr)) : null;
+    const burn = calcDailyActivityBurn(activityLog, weightKg);
+
+    // Conservative optional allowance: 50% to 100% of extra logged activity burn (avoids overeating/double counting)
+    const suggestedExtraMin = burn.totalBurnKcal >= 40 ? Math.round((burn.totalBurnKcal * 0.5) / 10) * 10 : 0;
+    const suggestedExtraMax = burn.totalBurnKcal >= 40 ? Math.round(burn.totalBurnKcal / 10) * 10 : 0;
+
+    const baseMin = activeGoal ? (activeGoal.caloriesMin ?? activeGoal.calories) : null;
+    const baseMax = activeGoal ? (activeGoal.caloriesMax ?? activeGoal.calories) : null;
+    const adjustedMin = baseMin !== null ? baseMin + suggestedExtraMin : null;
+    const adjustedMax = baseMax !== null ? baseMax + suggestedExtraMax : null;
+
+    const belowBmr = consumed !== null && consumed > 0 && bmrNum !== null && consumed < bmrNum;
+    const bmrDeficitKcal = belowBmr ? Math.round(bmrNum - consumed) : 0;
+
+    if (consumed === null || consumed <= 0) {
+      return {
+        status: "no_data",
+        tone: "info",
+        bmr: bmrNum,
+        belowBmr: false,
+        bmrDeficitKcal: 0,
+        burn,
+        suggestedExtraMin,
+        suggestedExtraMax,
+        adjustedMin,
+        adjustedMax,
+        headline: "ยังไม่มีบันทึกอาหารในวันนี้",
+        detail: burn.totalBurnKcal > 0
+          ? `วันนี้มีกิจกรรมเพิ่มโดยประมาณ ~${burn.totalBurnKcal} kcal${adjustedMax ? ` (อาจปรับช่วงทานเพิ่มได้เป็น ~${adjustedMin}–${adjustedMax} kcal หากกิจกรรมนี้ยังไม่รวมใน TDEE)` : ""}`
+          : "บันทึกอาหารและกิจกรรมประจำวันเพื่อให้ระบบประเมินความเหมาะสมของพลังงานในวันนั้น"
+      };
+    }
+
+    if (belowBmr) {
+      return {
+        status: "below_bmr",
+        tone: "danger",
+        bmr: bmrNum,
+        belowBmr: true,
+        bmrDeficitKcal,
+        burn,
+        suggestedExtraMin,
+        suggestedExtraMax,
+        adjustedMin,
+        adjustedMax,
+        headline: `⚠️ ทานต่ำกว่า BMR ขั้นต่ำ (${Math.round(consumed)} / ${bmrNum} kcal — ขาดอีก ${bmrDeficitKcal} kcal)`,
+        detail: `พลังงานที่บันทึกไว้ต่ำกว่า BMR พื้นฐานของร่างกาย หากยังไม่ครบทุกมื้อควรทานเพิ่มให้ถึงอย่างน้อย BMR เพื่อป้องกันความล้าและเสียมวลกล้ามเนื้อ${burn.totalBurnKcal > 0 ? ` · ยิ่งวันนี้มีกิจกรรมเพิ่ม ~${burn.totalBurnKcal} kcal สามารถทานเพิ่มได้อีก` : ""}`
+      };
+    }
+
+    if (baseMin === null || baseMax === null) {
+      return {
+        status: "no_goal",
+        tone: "info",
+        bmr: bmrNum,
+        belowBmr: false,
+        bmrDeficitKcal: 0,
+        burn,
+        suggestedExtraMin,
+        suggestedExtraMax,
+        adjustedMin,
+        adjustedMax,
+        headline: `ทานไปแล้ว ${Math.round(consumed)} kcal${bmrNum ? ` (สูงกว่า BMR ${bmrNum} kcal ✓)` : ""}`,
+        detail: "ยังไม่ได้ตั้งเป้าหมายแคลอรี่รายวัน — ตั้งเป้าหมายในแท็บ 🎯 Goals & TDEE เพื่อให้ระบบประเมินว่าทานมากหรือน้อยไป"
+      };
+    }
+
+    const tol = baseMin === baseMax ? 50 : 0;
+    const effBaseMin = baseMin - tol;
+    const effBaseMax = baseMax + tol;
+
+    if (consumed < effBaseMin) {
+      const underBy = Math.round(baseMin - consumed);
+      return {
+        status: "under_target",
+        tone: "warn",
+        bmr: bmrNum,
+        belowBmr: false,
+        bmrDeficitKcal: 0,
+        burn,
+        suggestedExtraMin,
+        suggestedExtraMax,
+        adjustedMin,
+        adjustedMax,
+        headline: `📉 วันนี้ทานน้อยกว่าเป้าหมายอยู่ ${underBy} kcal`,
+        detail: `ทานแล้ว ${Math.round(consumed)} kcal (เป้า ${baseMin === baseMax ? baseMin : `${baseMin}–${baseMax}`} kcal)${burn.totalBurnKcal > 0 ? ` · วันนี้มีกิจกรรมเพิ่ม ~${burn.totalBurnKcal} kcal จึงมีพื้นที่ทานเพิ่มได้อีก ~${underBy + suggestedExtraMin}–${underBy + suggestedExtraMax} kcal` : ""}`
+      };
+    }
+
+    if (consumed <= effBaseMax) {
+      return {
+        status: "on_target",
+        tone: "success",
+        bmr: bmrNum,
+        belowBmr: false,
+        bmrDeficitKcal: 0,
+        burn,
+        suggestedExtraMin,
+        suggestedExtraMax,
+        adjustedMin,
+        adjustedMax,
+        headline: `✅ ทานพอดีกับเป้าหมายวันนี้! (${Math.round(consumed)} kcal)`,
+        detail: burn.totalBurnKcal > 0
+          ? `วันนี้มีกิจกรรมเพิ่ม ~${burn.totalBurnKcal} kcal — หากหิวหรือซ้อมหนักกว่าปกติ สามารถปรับทานเพิ่มได้อย่างปลอดภัยอีก ~${suggestedExtraMin}–${suggestedExtraMax} kcal (ถึง ~${adjustedMax} kcal) โดยไม่จำเป็นต้องบวกซ้ำถ้า TDEE รวมไว้แล้ว`
+          : `พลังงานอยู่ในช่วงเป้าหมายพอดีและสูงกว่า BMR${bmrNum ? ` (${bmrNum} kcal)` : ""} อย่างปลอดภัย`
+      };
+    }
+
+    if (adjustedMax !== null && burn.totalBurnKcal >= 40 && consumed <= adjustedMax) {
+      const overBase = Math.round(consumed - baseMax);
+      return {
+        status: "on_activity_adjusted",
+        tone: "success",
+        bmr: bmrNum,
+        belowBmr: false,
+        bmrDeficitKcal: 0,
+        burn,
+        suggestedExtraMin,
+        suggestedExtraMax,
+        adjustedMin,
+        adjustedMax,
+        headline: `💪 เกินเป้าฐาน +${overBase} kcal แต่ยังอยู่ในโควตากิจกรรมวันนี้`,
+        detail: `วันนี้คุณขยับ/ออกกำลังกายเพิ่มประมาณ ~${burn.totalBurnKcal} kcal (ช่วงปรับตามกิจกรรมถึง ~${adjustedMax} kcal) จึงถือว่าสมดุลดี ไม่ต้องกังวลครับ`
+      };
+    }
+
+    const overRef = adjustedMax !== null && burn.totalBurnKcal >= 40 ? adjustedMax : baseMax;
+    const overBy = Math.round(consumed - overRef);
+    return {
+      status: "over_target",
+      tone: "warn",
+      bmr: bmrNum,
+      belowBmr: false,
+      bmrDeficitKcal: 0,
+      burn,
+      suggestedExtraMin,
+      suggestedExtraMax,
+      adjustedMin,
+      adjustedMax,
+      headline: `📈 วันนี้ทานเกินเป้าหมาย +${overBy} kcal`,
+      detail: burn.totalBurnKcal > 0
+        ? `ทานแล้ว ${Math.round(consumed)} kcal (เป้าฐาน ${baseMax} kcal · ช่วงรวมกิจกรรมวันนี้ ~${adjustedMax} kcal) — ไม่ต้องอดมื้อหน้า แค่กลับมากินตามเป้าปกติในวันถัดไป`
+        : `ทานแล้ว ${Math.round(consumed)} kcal เกินเป้าฐาน (${baseMax} kcal) +${overBy} kcal — หากวันนี้มีกิจกรรมหรือเดินเพิ่ม ลองกรอกกิจกรรมเพื่อประเมินใหม่ได้`
+    };
+  }
+
   return {
     todayStr, addDays, diffDays, weekStart,
     dispWeight, toKg, dispLen, toCm, dispWater, fmt,
@@ -1003,6 +1216,7 @@ window.CALC = (() => {
     generateRecommendations,
     ACTIVITY_LEVELS, GOAL_PRESETS, verifyMacroCalories, calculateTDEE,
     resolveActiveNutritionGoal, estimateAdaptiveTDEE,
+    ACTIVITY_PRESETS, calcActivityItemKcal, calcDailyActivityBurn, evaluateDailyEnergyBalance,
     calculateBarbellPlates,
     buildInBodyCards, evaluateInBodyConsistency,
     mergeMealNotesIntoAgg, computeWeeklyNutritionAnalytics, detectDuplicateFoodLog

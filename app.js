@@ -183,6 +183,7 @@
     showBodyForm: false,
     showBodyProfileForm: false,
     showManualGoalForm: false,
+    showDayActivityPanel: false,
     workoutTab: "hub", // hub | exercises | tools | program | session
     selectedProgramId: null,
     activeSessionId: null,
@@ -806,6 +807,98 @@
     return `<div class="progress-track"><div class="progress-fill${doneCls}" style="width:${pct}%;background:${fill}"></div></div>`;
   }
 
+  function getUserBmrAndWeight() {
+    const s = state.settings;
+    const latestInBody = [...(state.inbodyLogs || [])].sort((a, b) => b.measuredAt.localeCompare(a.measuredAt))[0] || null;
+    const latestBody = [...(state.bodyMeasurements || [])].sort((a, b) => b.date.localeCompare(a.date)).find((m) => m.weightKg != null) || null;
+    const weightKg = s.defaultWeightKg || latestInBody?.weightKg || latestBody?.weightKg || null;
+
+    if (s.measuredBmr && Number(s.measuredBmr) >= 600) {
+      return { bmr: Math.round(Number(s.measuredBmr)), bmrSource: "Measured BMR", weightKg };
+    }
+    if (latestInBody?.bmrKcal && Number(latestInBody.bmrKcal) >= 600) {
+      return { bmr: Math.round(Number(latestInBody.bmrKcal)), bmrSource: "InBody BMR", weightKg };
+    }
+    const probe = C.calculateTDEE({
+      sex: s.sex,
+      age: s.age,
+      heightCm: s.heightCm,
+      weightKg,
+      bodyFatPct: s.bodyFatPct ?? latestInBody?.pbfPct ?? null,
+      activityLevel: s.activityLevel || "sedentary",
+      goalType: s.primaryGoal || "maintenance",
+      bmrFormula: s.bmrFormula || "auto"
+    });
+    if (probe && probe.ok) {
+      return { bmr: probe.bmr, bmrSource: probe.bmrLabel, weightKg };
+    }
+    return { bmr: null, bmrSource: null, weightKg };
+  }
+
+  function renderDailyEnergyBalanceCard(dateStr, consumedCalories, goal, { allowInlineActivity = false } = {}) {
+    const { bmr, weightKg } = getUserBmrAndWeight();
+    const actLog = state.activityLogs[dateStr] || { steps: "", activeMin: "", note: "", activities: [] };
+    const evalRes = C.evaluateDailyEnergyBalance({
+      consumedCalories,
+      bmr,
+      activeGoal: goal,
+      activityLog: actLog,
+      weightKg
+    });
+    const acts = Array.isArray(actLog.activities) ? actLog.activities : [];
+    const alertCls = evalRes.tone === "danger" ? "alert-warn" : evalRes.tone === "warn" ? "alert-warn" : evalRes.tone === "success" ? "alert-success" : "";
+    const borderStyle = evalRes.belowBmr ? "border-color:rgba(244,63,94,0.55);background:var(--danger-soft);color:var(--danger)" : "";
+
+    return `
+      <div class="card stack" style="gap:10px;padding:15px 18px">
+        <div class="row-between">
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <span style="font-weight:700;font-size:13.5px">⚖️ ประเมินพลังงานประจำวันที่ ${dateStr}</span>
+            ${bmr ? `<span class="badge ${evalRes.belowBmr ? "badge-danger" : "badge-raw"}">BMR ขั้นต่ำ: ${C.fmt(bmr, 0)} kcal</span>` : `<span class="badge">ยังไม่มี BMR (กรอกใน Goals &amp; TDEE)</span>`}
+            ${evalRes.burn.totalBurnKcal > 0 ? `<span class="badge badge-cooked">🏃 กิจกรรมวันนั้น ~${C.fmt(evalRes.burn.totalBurnKcal, 0)} kcal</span>` : ""}
+            ${evalRes.suggestedExtraMax > 0 ? `<span class="badge badge-warn">ปรับเพิ่มได้ +${evalRes.suggestedExtraMin}–${evalRes.suggestedExtraMax} kcal</span>` : ""}
+          </div>
+          ${allowInlineActivity ? `<button type="button" class="btn btn-outline btn-sm btn-pill" id="toggle-day-act-panel">${ui.showDayActivityPanel ? "ซ่อนฟอร์มกิจกรรม" : "+ 🏃 กิจกรรมวันนี้"}</button>` : ""}
+        </div>
+
+        <div class="alert ${alertCls}" style="margin:0;${borderStyle}">
+          <div style="font-weight:700">${esc(evalRes.headline)}</div>
+          <div style="font-size:12px;margin-top:3px;opacity:0.95">${esc(evalRes.detail)}</div>
+          ${evalRes.burn.totalBurnKcal > 0 ? `<div style="font-size:11px;margin-top:4px;opacity:0.8">ℹ️ ค่าเผาผลาญกิจกรรมเป็นค่าประมาณตาม MET (${weightKg ? `อ้างอิงน้ำหนัก ${weightKg} kg` : "กรอกน้ำหนักใน Body Profile เพื่อคำนวณ MET"}) · หาก TDEE รวมการซ้อมนี้ไว้แล้วไม่จำเป็นต้องกินบวกซ้ำเต็มจำนวน</div>` : ""}
+        </div>
+
+        ${acts.length > 0 ? `
+          <div class="row" style="gap:6px">
+            <span style="font-size:11px;color:var(--muted)">กิจกรรมวันที่ ${dateStr}:</span>
+            ${acts.map((a) => {
+              const kcal = C.calcActivityItemKcal(a, weightKg);
+              return `<span class="badge badge-raw">${esc(a.label.split(" (")[0])} ${a.minutes ? `${a.minutes} นาที` : ""}${kcal > 0 ? ` (~${kcal} kcal)` : ""} <button type="button" data-del-act-item="${dateStr}::${a.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800;margin-left:3px">×</button></span>`;
+            }).join("")}
+            ${Number(actLog.steps) > 0 ? `<span class="badge">👟 ${Number(actLog.steps).toLocaleString()} ก้าว${evalRes.burn.extraStepsBurnKcal > 0 ? ` (+${evalRes.burn.extraStepsBurnKcal} kcal)` : ""}</span>` : ""}
+          </div>` : ""}
+
+        ${allowInlineActivity && ui.showDayActivityPanel ? `
+          <form class="add-act-item-form stack" data-act-target-date="${dateStr}" style="background:var(--surface-alt);padding:11px;border-radius:11px;gap:8px">
+            <div class="grid grid-4" style="gap:8px;align-items:end">
+              <div class="field" style="grid-column:span 2"><label>ประเภทกิจกรรม</label>
+                <select name="type">
+                  ${C.ACTIVITY_PRESETS.map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join("")}
+                </select>
+              </div>
+              <div class="field"><label>ระยะเวลา (นาที)</label><input type="number" name="minutes" min="1" placeholder="เช่น 30" value="30" /></div>
+              <div class="field"><label>หรือแคลอรี่เอง (kcal)</label><input type="number" name="customKcal" min="1" placeholder="ว่าง = คำนวณ MET" /></div>
+            </div>
+            <div class="row-between">
+              <div class="row" style="gap:6px">
+                <label style="font-size:11.5px;color:var(--muted)">ก้าวเดินวันนั้น:</label>
+                <input type="number" name="steps" min="0" value="${esc(actLog.steps ?? "")}" placeholder="เช่น 9500" style="width:110px;padding:6px 8px" />
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">+ บันทึกกิจกรรมวันที่ ${dateStr.slice(5)}</button>
+            </div>
+          </form>` : ""}
+      </div>`;
+  }
+
   // =========================================================================
   // MODULE A: DASHBOARD
   // =========================================================================
@@ -816,9 +909,11 @@
     const { agg, waterMl } = dayNutrition(today);
     const goal = activeNutritionGoalFor(today);
     const actDate = ui.activityDate || today;
-    const act = state.activityLogs[actDate] || { steps: "", activeMin: "", note: "" };
+    const act = state.activityLogs[actDate] || { steps: "", activeMin: "", note: "", activities: [] };
+    const { weightKg: userWt } = getUserBmrAndWeight();
+    const actBurn = C.calcDailyActivityBurn(act, userWt);
     const recentActs = Object.entries(state.activityLogs || {})
-      .filter(([, v]) => v && (v.steps !== "" && v.steps != null || v.activeMin !== "" && v.activeMin != null || (v.note || "").trim() !== ""))
+      .filter(([, v]) => v && (v.steps !== "" && v.steps != null || v.activeMin !== "" && v.activeMin != null || (v.note || "").trim() !== "" || (Array.isArray(v.activities) && v.activities.length > 0)))
       .sort(([a], [b]) => b.localeCompare(a))
       .slice(0, 3);
 
@@ -898,7 +993,7 @@
 
             <div class="card card-hover stagger-3">
               <div class="row-between" style="margin-bottom:6px">
-                <div class="card-sub" style="margin:0">กิจกรรมประจำวัน (บันทึกย้อนหลังได้)</div>
+                <div class="card-sub" style="margin:0">กิจกรรมประจำวัน ${actBurn.totalBurnKcal > 0 ? `<span class="badge badge-cooked">~${actBurn.totalBurnKcal} kcal</span>` : ""}</div>
                 ${actDate !== today ? `<button type="button" class="btn btn-ghost btn-sm" id="act-today-btn" style="padding:2px 6px;font-size:11px;color:var(--brand)">กลับวันนี้</button>` : ""}
               </div>
               <form id="dash-activity-form" class="stack" style="gap:7px">
@@ -911,22 +1006,39 @@
                   <input type="number" id="act-steps" placeholder="ก้าวเดิน" value="${esc(act.steps ?? "")}" min="0" />
                   <input type="number" id="act-min" placeholder="คาร์ดิโอ (นาที)" value="${esc(act.activeMin ?? "")}" min="0" />
                 </div>
-                <input id="act-note" placeholder="โน้ตกิจกรรม (ไม่บังคับ เช่น เดินลู่ 30 นาที)" value="${esc(act.note ?? "")}" style="font-size:12px;padding:7px 9px" />
-                <button class="btn btn-outline btn-sm" type="submit">💾 บันทึกวันที่ ${actDate.slice(5)}</button>
+                <div class="row" style="gap:5px;flex-wrap:nowrap">
+                  <select id="dash-act-type" style="flex:1;min-width:0;font-size:11.5px;padding:6px">
+                    ${C.ACTIVITY_PRESETS.map((p) => `<option value="${p.id}">${esc(p.label.split(" (")[0])}</option>`).join("")}
+                  </select>
+                  <input type="number" id="dash-act-val" placeholder="นาที/kcal" value="30" min="1" style="width:74px;padding:6px;font-size:12px" />
+                  <button type="button" class="btn btn-primary btn-sm" id="dash-add-act-item" style="padding:6px 9px">+</button>
+                </div>
+                ${(act.activities || []).length > 0 ? `
+                  <div class="row" style="gap:4px">
+                    ${act.activities.map((a) => {
+                      const k = C.calcActivityItemKcal(a, userWt);
+                      return `<span class="badge badge-raw" style="font-size:10px">${esc(a.label.split(" (")[0])} ${a.minutes ? `${a.minutes}น.` : ""}${k ? ` ~${k}` : ""} <button type="button" data-del-act-item="${actDate}::${a.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800">×</button></span>`;
+                    }).join("")}
+                  </div>` : ""}
+                <button class="btn btn-outline btn-sm" type="submit">💾 บันทึกก้าว/คาร์ดิโอ (${actDate.slice(5)})</button>
               </form>
               ${recentActs.length ? `
                 <div class="stack" style="gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:11px">
                   <span style="color:var(--muted)">ประวัติล่าสุด (แตะเพื่อแก้ไข):</span>
-                  ${recentActs.map(([d, v]) => `
-                    <div class="row-between" style="gap:4px">
+                  ${recentActs.map(([d, v]) => {
+                    const b = C.calcDailyActivityBurn(v, userWt);
+                    return `<div class="row-between" style="gap:4px">
                       <button type="button" class="btn btn-ghost btn-sm" data-pick-act-date="${d}" style="padding:2px 4px;font-size:11px;color:${d === actDate ? "var(--brand)" : "var(--text)"};text-align:left">
-                        <b>${d.slice(5)}</b>: ${v.steps ? `${Number(v.steps).toLocaleString()} ก้าว` : ""}${v.steps && v.activeMin ? " · " : ""}${v.activeMin ? `${v.activeMin} นาที` : ""}${v.note ? ` (${esc(v.note.slice(0, 14))})` : ""}
+                        <b>${d.slice(5)}</b>: ${v.steps ? `${Number(v.steps).toLocaleString()} ก้าว` : ""}${b.totalBurnKcal > 0 ? ` · ~${b.totalBurnKcal} kcal` : v.activeMin ? ` · ${v.activeMin} นาที` : ""}
                       </button>
                       <button type="button" class="btn btn-ghost btn-sm" data-del-act-date="${d}" style="padding:1px 5px;color:var(--danger)" title="ลบ">×</button>
-                    </div>`).join("")}
+                    </div>`;
+                  }).join("")}
                 </div>` : ""}
             </div>
           </div>
+
+          ${renderDailyEnergyBalanceCard(today, agg.totals.calories, goal, { allowInlineActivity: false })}
 
           <div class="grid grid-2 stagger-4">
             <div class="card card-hover">
@@ -2076,6 +2188,8 @@
               </div>`).join("")}
           </div>
 
+          ${renderDailyEnergyBalanceCard(ui.selectedDate, agg.totals.calories, goal, { allowInlineActivity: true })}
+
           ${missingCountTotal > 0 ? `
             <div class="alert alert-warn">
               ⚠️ มีรายการอาหารบางรายการในวันนี้ที่ยังไม่มีข้อมูลสารอาหารครบ (N/A) — ระบบไม่แปลงค่าที่ไม่ทราบเป็น 0 อัตโนมัติ กรุณากดแก้ไขฉลากในหน้า Food Database
@@ -2993,19 +3107,73 @@
         save(); render(); toast(`ลบกิจกรรมวันที่ ${d} แล้ว`);
       }
     }));
+    document.getElementById("toggle-day-act-panel")?.addEventListener("click", () => {
+      ui.showDayActivityPanel = !ui.showDayActivityPanel;
+      render();
+    });
+    document.getElementById("dash-add-act-item")?.addEventListener("click", () => {
+      const targetDate = document.getElementById("act-date")?.value || ui.activityDate || C.todayStr();
+      const type = document.getElementById("dash-act-type")?.value || "brisk_walk";
+      const val = Number(document.getElementById("dash-act-val")?.value || 0);
+      if (!val || val <= 0) return alert("กรุณาใส่จำนวนนาทีหรือแคลอรี่มากกว่า 0");
+      const preset = C.ACTIVITY_PRESETS.find((p) => p.id === type);
+      const curr = state.activityLogs[targetDate] || { steps: "", activeMin: "", note: "", activities: [] };
+      const list = Array.isArray(curr.activities) ? [...curr.activities] : [];
+      list.push({
+        id: uid("act"),
+        type,
+        label: preset?.label || type,
+        minutes: type === "custom_kcal" ? null : val,
+        met: preset?.met ?? null,
+        customKcal: type === "custom_kcal" ? val : null
+      });
+      state.activityLogs[targetDate] = { ...curr, activities: list };
+      save(); render(); toast(`🏃 เพิ่มกิจกรรมวันที่ ${targetDate} แล้ว`);
+    });
+    root.querySelectorAll(".add-act-item-form").forEach((f) => f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const targetDate = f.dataset.actTargetDate;
+      const type = f.elements.type.value;
+      const mins = f.elements.minutes.value ? Number(f.elements.minutes.value) : null;
+      const customKcal = f.elements.customKcal.value ? Number(f.elements.customKcal.value) : null;
+      const steps = f.elements.steps.value;
+      const preset = C.ACTIVITY_PRESETS.find((p) => p.id === type);
+      const curr = state.activityLogs[targetDate] || { steps: "", activeMin: "", note: "", activities: [] };
+      const list = Array.isArray(curr.activities) ? [...curr.activities] : [];
+      if ((type === "custom_kcal" && customKcal > 0) || (type !== "custom_kcal" && (mins > 0 || customKcal > 0))) {
+        list.push({
+          id: uid("act"),
+          type,
+          label: preset?.label || type,
+          minutes: type === "custom_kcal" ? null : mins,
+          met: preset?.met ?? null,
+          customKcal: customKcal > 0 ? customKcal : null
+        });
+      }
+      state.activityLogs[targetDate] = { ...curr, steps, activities: list };
+      save(); render(); toast(`🏃 บันทึกกิจกรรมวันที่ ${targetDate} และประเมินพลังงานใหม่แล้ว`);
+    }));
+    root.querySelectorAll("[data-del-act-item]").forEach((b) => b.addEventListener("click", () => {
+      const [d, aid] = b.dataset.delActItem.split("::");
+      const curr = state.activityLogs[d];
+      if (!curr || !Array.isArray(curr.activities)) return;
+      curr.activities = curr.activities.filter((x) => x.id !== aid);
+      save(); render(); toast("ลบรายการกิจกรรมแล้ว");
+    }));
     document.getElementById("dash-activity-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
       const targetDate = document.getElementById("act-date")?.value || ui.activityDate || C.todayStr();
       ui.activityDate = targetDate;
       const steps = document.getElementById("act-steps").value;
       const activeMin = document.getElementById("act-min").value;
-      const note = (document.getElementById("act-note")?.value || "").trim();
-      if (!steps && !activeMin && !note) {
+      const existing = state.activityLogs[targetDate] || {};
+      const activities = Array.isArray(existing.activities) ? existing.activities : [];
+      if (!steps && !activeMin && activities.length === 0) {
         delete state.activityLogs[targetDate];
         save(); render(); toast(`ลบข้อมูลกิจกรรมวันที่ ${targetDate} แล้ว`);
         return;
       }
-      state.activityLogs[targetDate] = { steps, activeMin, note };
+      state.activityLogs[targetDate] = { ...existing, steps, activeMin, activities };
       save(); render(); toast(`✓ บันทึกกิจกรรมวันที่ ${targetDate} แล้ว`);
     });
 
