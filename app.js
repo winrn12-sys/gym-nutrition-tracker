@@ -112,12 +112,12 @@
   }
 
   const THEMES = [
-    { id: "dark", name: "Obsidian Dark", sub: "มืดพรีเมียม", dot: "linear-gradient(135deg,#0f172a,#10b981)", ringA: "#10b981", ringB: "#06b6d4", meta: "#070b14" },
-    { id: "light", name: "Clean Daylight", sub: "สว่างมินิมอล", dot: "linear-gradient(135deg,#f8fafc,#059669)", ringA: "#059669", ringB: "#0284c7", meta: "#f4f7fb" },
-    { id: "pastel-rose", name: "Sakura Rose", sub: "ชมพูพาสเทล", dot: "linear-gradient(135deg,#fbcfe8,#ec4899)", ringA: "#f472b6", ringB: "#fb7185", meta: "#fff5f8" },
-    { id: "pastel-lavender", name: "Lavender Cloud", sub: "ม่วงพาสเทล", dot: "linear-gradient(135deg,#ddd6fe,#8b5cf6)", ringA: "#a78bfa", ringB: "#c084fc", meta: "#f6f3ff" },
-    { id: "pastel-matcha", name: "Matcha Cream", sub: "มัทฉะพาสเทล", dot: "linear-gradient(135deg,#bbf7d0,#4d9a6d)", ringA: "#68b88a", ringB: "#4d9a6d", meta: "#f3f8f4" },
-    { id: "pastel-peach", name: "Peach Milk", sub: "พีชพาสเทล", dot: "linear-gradient(135deg,#fed7aa,#fb7185)", ringA: "#fb923c", ringB: "#fb7185", meta: "#fff7f1" }
+    { id: "pastel-rose", emoji: "🌸", name: "Sakura Milk", sub: "ชมพูพาสเทลน่ารัก", dot: "linear-gradient(135deg,#ffc2dc,#f43f8e)", ringA: "#ff7eb3", ringB: "#f43f8e", bar: "#f472b6", meta: "#ffe9f2" },
+    { id: "pastel-lavender", emoji: "💜", name: "Lavender Dream", sub: "ม่วงพาสเทลละมุน", dot: "linear-gradient(135deg,#ddd6fe,#8b5cf6)", ringA: "#a78bfa", ringB: "#e879f9", bar: "#a78bfa", meta: "#efe9ff" },
+    { id: "pastel-peach", emoji: "🍑", name: "Peach Milk", sub: "พีชสตรอว์เบอร์รี", dot: "linear-gradient(135deg,#fed7aa,#ff7597)", ringA: "#ffa07a", ringB: "#ff7597", bar: "#fb923c", meta: "#ffece1" },
+    { id: "pastel-matcha", emoji: "🍵", name: "Matcha Latte", sub: "มัทฉะพาสเทล", dot: "linear-gradient(135deg,#bbf7d0,#40916c)", ringA: "#74c69d", ringB: "#40916c", bar: "#52b788", meta: "#e7f6ec" },
+    { id: "light", emoji: "🤍", name: "Clean Daylight", sub: "สว่างมินิมอล", dot: "linear-gradient(135deg,#f8fafc,#059669)", ringA: "#059669", ringB: "#0284c7", bar: "#10b981", meta: "#f4f7fb" },
+    { id: "dark", emoji: "🖤", name: "Obsidian Dark", sub: "มืดพรีเมียม", dot: "linear-gradient(135deg,#0f172a,#10b981)", ringA: "#10b981", ringB: "#06b6d4", bar: "#10b981", meta: "#070b14" }
   ];
 
   function currentThemeDef() {
@@ -695,27 +695,75 @@
     }, 1000);
   }
 
-  // ---- PREMIUM SVG CHARTS & RINGS ----
-  function svgCalorieRing(consumed, target) {
-    const r = 46, circ = 2 * Math.PI * r;
-    const ratio = target && target > 0 ? Math.min(1, (consumed || 0) / target) : 0;
+  // ---- PREMIUM SVG CHARTS & RINGS (WITH MIN / MAX TARGET TICKS) ----
+  function svgCalorieRing(consumed, { minKcal = null, maxKcal = null, bmrKcal = null } = {}) {
+    const cx = 82, cy = 82, r = 56, circ = 2 * Math.PI * r;
+    const val = consumed || 0;
+    const refMax = maxKcal || minKcal || bmrKcal || 2000;
+    const scaleMax = Math.max(refMax * 1.16, val * 1.04, 1);
+    const ratio = Math.min(1, val / scaleMax);
     const dash = ratio * circ;
-    const isOver = target && consumed > target;
+    const isOverMax = maxKcal && val > maxKcal;
+    const isBelowMin = val > 0 && minKcal && val < minKcal;
     const tDef = currentThemeDef();
+
+    const polar = (kcal, rad) => {
+      const f = Math.min(0.99, Math.max(0, kcal / scaleMax));
+      const a = -Math.PI / 2 + f * 2 * Math.PI;
+      return { x: cx + rad * Math.cos(a), y: cy + rad * Math.sin(a) };
+    };
+
+    // Sweet-spot zone arc between Min and Max
+    let zoneArc = "";
+    if (minKcal && maxKcal && maxKcal > minKcal) {
+      const fMin = Math.min(0.99, minKcal / scaleMax);
+      const fMax = Math.min(0.99, maxKcal / scaleMax);
+      const zoneLen = (fMax - fMin) * circ;
+      const offset = -fMin * circ;
+      zoneArc = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${tDef.ringA}" opacity="0.22" stroke-width="14"
+        stroke-dasharray="${zoneLen.toFixed(1)} ${circ.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})" />`;
+    }
+
+    const tickSvg = (kcal, color, label) => {
+      if (!kcal || kcal <= 0) return "";
+      const p1 = polar(kcal, r - 9);
+      const p2 = polar(kcal, r + 9);
+      const pl = polar(kcal, r + 18);
+      return `
+        <line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="${color}" stroke-width="2.6" stroke-linecap="round">
+          <title>${label}: ${Math.round(kcal)} kcal</title>
+        </line>
+        <circle cx="${p2.x.toFixed(1)}" cy="${p2.y.toFixed(1)}" r="2.8" fill="${color}" />
+        <text x="${pl.x.toFixed(1)}" y="${(pl.y + 3).toFixed(1)}" text-anchor="middle" font-size="8.5" font-weight="800" fill="${color}">${label}</text>`;
+    };
+
+    const statusLabel = val === 0
+      ? "kcal"
+      : isOverMax
+        ? "เกิน Max"
+        : isBelowMin
+          ? "ต่ำกว่า Min"
+          : (minKcal || maxKcal)
+            ? "โซนพอดี ✓"
+            : "kcal";
+
     return `
-      <svg width="116" height="116" viewBox="0 0 116 116" style="flex-shrink:0">
+      <svg width="164" height="164" viewBox="0 0 164 164" style="flex-shrink:0">
         <defs>
           <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="${isOver ? "#f59e0b" : tDef.ringA}" />
-            <stop offset="100%" stop-color="${isOver ? "#f43f5e" : tDef.ringB}" />
+            <stop offset="0%" stop-color="${isOverMax ? "#f59e0b" : isBelowMin ? "#38bdf8" : tDef.ringA}" />
+            <stop offset="100%" stop-color="${isOverMax ? "#f43f5e" : isBelowMin ? tDef.ringB : tDef.ringB}" />
           </linearGradient>
         </defs>
-        <circle cx="58" cy="58" r="${r}" fill="none" stroke="currentColor" opacity="0.1" stroke-width="10" />
-        <circle cx="58" cy="58" r="${r}" fill="none" stroke="url(#ringGrad)" stroke-width="10" stroke-linecap="round"
-          stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 58 58)"
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="currentColor" opacity="0.10" stroke-width="11" />
+        ${zoneArc}
+        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#ringGrad)" stroke-width="11" stroke-linecap="round"
+          stroke-dasharray="${dash.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"
           style="transition:stroke-dasharray 0.6s cubic-bezier(0.22,1,0.36,1)" />
-        <text x="58" y="55" text-anchor="middle" font-size="16" font-weight="800" fill="currentColor">${Math.round(consumed || 0)}</text>
-        <text x="58" y="70" text-anchor="middle" font-size="9.5" fill="currentColor" opacity="0.6">kcal</text>
+        ${tickSvg(minKcal, "#38bdf8", "Min")}
+        ${tickSvg(maxKcal, "#f43f5e", "Max")}
+        <text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="18" font-weight="800" fill="currentColor">${Math.round(val)}</text>
+        <text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${isOverMax ? "#f43f5e" : isBelowMin ? "#38bdf8" : tDef.ringA}">${statusLabel}</text>
       </svg>`;
   }
 
@@ -910,8 +958,29 @@
     const goal = activeNutritionGoalFor(today);
     const actDate = ui.activityDate || today;
     const act = state.activityLogs[actDate] || { steps: "", activeMin: "", note: "", activities: [] };
-    const { weightKg: userWt } = getUserBmrAndWeight();
-    const actBurn = C.calcDailyActivityBurn(act, userWt);
+    const { bmr: userBmr, weightKg: userWt } = getUserBmrAndWeight();
+    const todayAct = state.activityLogs[today] || { steps: "", activeMin: "", note: "", activities: [] };
+    const todayEval = C.evaluateDailyEnergyBalance({
+      consumedCalories: agg.totals.calories,
+      bmr: userBmr,
+      activeGoal: goal,
+      activityLog: todayAct,
+      weightKg: userWt
+    });
+    const actEvalForSelected = C.evaluateDailyEnergyBalance({
+      consumedCalories: dayNutrition(actDate).agg.totals.calories,
+      bmr: userBmr,
+      activeGoal: activeNutritionGoalFor(actDate),
+      activityLog: act,
+      weightKg: userWt
+    });
+    const actBurn = actEvalForSelected.burn;
+    // Daily Min & Max for the Calorie Ring (respects BMR floor and today's logged activity!)
+    const ringMinKcal = Math.max(userBmr || 0, todayEval.adjustedMin || (goal ? (goal.caloriesMin ?? goal.calories) : 0)) || null;
+    const ringMaxKcal = todayEval.adjustedMax || (goal ? (goal.caloriesMax ?? goal.calories) : null) || ringMinKcal;
+    const selMinKcal = Math.max(userBmr || 0, actEvalForSelected.adjustedMin || (activeNutritionGoalFor(actDate)?.caloriesMin ?? activeNutritionGoalFor(actDate)?.calories ?? 0)) || null;
+    const selMaxKcal = actEvalForSelected.adjustedMax || (activeNutritionGoalFor(actDate)?.caloriesMax ?? activeNutritionGoalFor(actDate)?.calories ?? null) || selMinKcal;
+    const tDef = currentThemeDef();
     const recentActs = Object.entries(state.activityLogs || {})
       .filter(([, v]) => v && (v.steps !== "" && v.steps != null || v.activeMin !== "" && v.activeMin != null || (v.note || "").trim() !== "" || (Array.isArray(v.activities) && v.activities.length > 0)))
       .sort(([a], [b]) => b.localeCompare(a))
@@ -949,96 +1018,123 @@
       <div class="anim-page">
         <div class="page-header">
           <div>
-            <h1 class="page-title">สวัสดี, ${esc(state.settings.displayName)}</h1>
-            <p class="page-sub">แดชบอร์ดภาพรวมประจำวันที่ ${today} · ข้อมูลจริง 100% จากบันทึกของคุณ</p>
+            <h1 class="page-title">สวัสดี, ${esc(state.settings.displayName)} ✨</h1>
+            <p class="page-sub">แดชบอร์ดภาพรวมประจำวันที่ ${today} · เลือกโทนสีที่ชอบได้ด้านขวาเลย</p>
           </div>
-          <div class="row">
+          <div class="row" style="gap:8px">
+            <div class="quick-theme-strip" title="เปลี่ยนสีธีมทันที">
+              <span style="font-size:11px;color:var(--muted);font-weight:600">ธีม:</span>
+              ${THEMES.map((t) => `<button type="button" class="quick-theme-dot ${state.settings.theme === t.id ? "active" : ""}" data-quick-theme="${t.id}" style="background:${t.dot}" title="${esc(t.name)} (${esc(t.sub)})">${t.emoji}</button>`).join("")}
+            </div>
             <button class="btn btn-primary btn-sm" data-goto="nutrition">+ บันทึกอาหาร</button>
             <button class="btn btn-outline btn-sm" data-goto="nutrition" data-subtab="goals">🎯 เป้าหมาย &amp; TDEE</button>
             <button class="btn btn-outline btn-sm" data-goto="workout">🏋️ เริ่มซ้อม</button>
-            <button class="btn btn-outline btn-sm" data-goto="body">⚖️ บันทึกน้ำหนัก</button>
             <button class="btn btn-outline btn-sm" id="dash-add-water">💧 +500 ml</button>
           </div>
         </div>
 
         <div class="stack">
-          <div class="grid grid-4">
-            <div class="card card-hover stagger-1" style="grid-column: span 2">
-              <div class="row" style="gap:18px;align-items:center">
-                ${svgCalorieRing(agg.totals.calories, goal?.calories)}
+          <!-- HERO ROW: Calorie Wheel (with Min/Max Ticks) + Daily Activity Burn Calculator -->
+          <div class="grid grid-2">
+            <div class="card card-hover stagger-1 stack" style="gap:12px">
+              <div class="row" style="gap:16px;align-items:center">
+                ${svgCalorieRing(agg.totals.calories, { minKcal: ringMinKcal, maxKcal: ringMaxKcal, bmrKcal: userBmr })}
                 <div style="flex:1;min-width:170px">
-                  <div class="card-sub" style="margin-bottom:2px">พลังงานวันนี้ (Calories)</div>
-                  <div class="kpi-val">${C.fmt(agg.totals.calories, 0, "0")} <span class="kpi-unit">/ ${formatCalorieTarget(goal)} kcal</span></div>
-                  ${goal
-                    ? `<div class="card-sub" style="margin:6px 0 8px">${remainingCaloriesSummary(agg.totals.calories, goal)} ${goalSourceBadge(goal.source)}</div>`
-                    : `<button class="btn btn-ghost btn-sm" data-goto="nutrition" data-subtab="goals" style="padding-left:0;color:var(--brand)">ตั้งเป้าหมาย + คำนวณ TDEE →</button>`}
-                  <div class="grid grid-3" style="gap:8px;font-size:11.5px">
-                    <div><span style="color:#38bdf8">●</span> P <b>${C.fmt(agg.totals.protein, 0, "0")}</b>/${goal?.protein ?? "—"}g${goal ? progressBar(agg.totals.protein, goal.protein, "#38bdf8") : ""}</div>
-                    <div><span style="color:#f59e0b">●</span> C <b>${C.fmt(agg.totals.carbs, 0, "0")}</b>/${goal?.carbs ?? "—"}g${goal ? progressBar(agg.totals.carbs, goal.carbs, "#f59e0b") : ""}</div>
-                    <div><span style="color:#a78bfa">●</span> F <b>${C.fmt(agg.totals.fat, 0, "0")}</b>/${goal?.fat ?? "—"}g${goal ? progressBar(agg.totals.fat, goal.fat, "#a78bfa") : ""}</div>
+                  <div class="row-between">
+                    <span class="card-sub" style="margin:0">พลังงานวันนี้ (Calories)</span>
+                    ${goal ? goalSourceBadge(goal.source) : ""}
                   </div>
+                  <div class="kpi-val" style="font-size:24px">${C.fmt(agg.totals.calories, 0, "0")} <span class="kpi-unit">kcal</span></div>
+                  <div class="stack" style="gap:3px;font-size:12px;margin:6px 0 8px">
+                    <div><span style="color:#38bdf8">●</span> <b>ขั้นต่ำ (Min):</b> ${ringMinKcal ? `${C.fmt(ringMinKcal, 0)} kcal` : "กรอก Body Profile"}${userBmr ? ` <span style="color:var(--muted)">(BMR ${C.fmt(userBmr, 0)})</span>` : ""}</div>
+                    <div><span style="color:#f43f5e">●</span> <b>มากสุด (Max):</b> ${ringMaxKcal ? `${C.fmt(ringMaxKcal, 0)} kcal` : "—"}${todayEval.burn.totalBurnKcal > 0 ? ` <span style="color:var(--brand)">(รวมกิจกรรม +${todayEval.burn.totalBurnKcal})</span>` : ""}</div>
+                  </div>
+                  ${!goal ? `<button class="btn btn-ghost btn-sm" data-goto="nutrition" data-subtab="goals" style="padding-left:0;color:var(--brand)">ตั้งเป้าหมาย + คำนวณ TDEE →</button>` : ""}
                 </div>
+              </div>
+              <div class="grid grid-3" style="gap:10px;font-size:11.5px;padding-top:8px;border-top:1px solid var(--border)">
+                <div><span style="color:#38bdf8">●</span> โปรตีน <b>${C.fmt(agg.totals.protein, 0, "0")}</b>/${goal?.protein ?? "—"}g${goal ? progressBar(agg.totals.protein, goal.protein, "#38bdf8") : ""}</div>
+                <div><span style="color:#f59e0b">●</span> คาร์บ <b>${C.fmt(agg.totals.carbs, 0, "0")}</b>/${goal?.carbs ?? "—"}g${goal ? progressBar(agg.totals.carbs, goal.carbs, "#f59e0b") : ""}</div>
+                <div><span style="color:#a78bfa">●</span> ไขมัน <b>${C.fmt(agg.totals.fat, 0, "0")}</b>/${goal?.fat ?? "—"}g${goal ? progressBar(agg.totals.fat, goal.fat, "#a78bfa") : ""}</div>
               </div>
             </div>
 
-            <div class="card card-hover stagger-2">
-              <div class="card-sub">น้ำดื่ม &amp; โปรแกรมซ้อม</div>
-              <div class="kpi-val" style="color:var(--info)">${C.fmt(C.dispWater(waterMl, state.settings.waterUnit), 0)} <span class="kpi-unit">${state.settings.waterUnit}${goal?.waterMl ? ` / ${C.fmt(C.dispWater(goal.waterMl, state.settings.waterUnit), 0)}` : ""}</span></div>
-              ${goal?.waterMl ? progressBar(waterMl, goal.waterMl, "#38bdf8") : ""}
-              <div class="card-sub" style="margin-top:12px;margin-bottom:0">
-                โปรแกรม: <b>${activeProg ? esc(activeProg.name) : "ยังไม่ได้เลือก"}</b><br/>
-                ซ้อม 7 วันล่าสุด: <b>${last7Sessions.length} ครั้ง</b>
+            <!-- FIRST-SCREEN DAILY ACTIVITY & LIVE BURN CALCULATOR -->
+            <div class="card card-hover stagger-2 stack" style="gap:10px">
+              <div class="row-between">
+                <div>
+                  <div class="card-title" style="margin:0">🏃 กิจกรรมประจำวัน &amp; คำนวณแคลที่ใช้ทันที</div>
+                  <div class="card-sub" style="margin:2px 0 0">กรอกสิ่งที่ทำในวันนั้นเพื่อดูแคลที่เผาผลาญ และช่วง Min–Max ที่ควรทาน</div>
+                </div>
+                <div class="row" style="gap:4px">
+                  ${actDate !== today ? `<button type="button" class="btn btn-ghost btn-sm" id="act-today-btn" style="padding:3px 7px;font-size:11px;color:var(--brand)">วันนี้</button>` : ""}
+                  <button type="button" class="btn btn-outline btn-sm" id="act-prev-day" style="padding:4px 8px">◀</button>
+                  <input type="date" id="act-date" value="${actDate}" style="width:128px;padding:4px 6px;font-size:11.5px" />
+                  <button type="button" class="btn btn-outline btn-sm" id="act-next-day" style="padding:4px 8px">▶</button>
+                </div>
               </div>
-            </div>
 
-            <div class="card card-hover stagger-3">
-              <div class="row-between" style="margin-bottom:6px">
-                <div class="card-sub" style="margin:0">กิจกรรมประจำวัน ${actBurn.totalBurnKcal > 0 ? `<span class="badge badge-cooked">~${actBurn.totalBurnKcal} kcal</span>` : ""}</div>
-                ${actDate !== today ? `<button type="button" class="btn btn-ghost btn-sm" id="act-today-btn" style="padding:2px 6px;font-size:11px;color:var(--brand)">กลับวันนี้</button>` : ""}
+              <div class="row" style="gap:6px">
+                <select id="dash-act-type" style="flex:2;min-width:140px;font-size:12px">
+                  ${C.ACTIVITY_PRESETS.map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join("")}
+                </select>
+                <input type="number" id="dash-act-val" placeholder="นาที" value="30" min="1" style="width:76px;font-size:12px" />
+                <span class="badge badge-cooked" id="dash-act-preview" style="white-space:nowrap">
+                  ${userWt ? `≈ ${C.calcActivityItemKcal({ type: "brisk_walk", minutes: 30 }, userWt)} kcal` : "ใส่น้ำหนักก่อน"}
+                </span>
+                <button type="button" class="btn btn-primary btn-sm" id="dash-add-act-item">+ เพิ่ม</button>
               </div>
-              <form id="dash-activity-form" class="stack" style="gap:7px">
-                <div class="row" style="gap:4px;flex-wrap:nowrap">
-                  <button type="button" class="btn btn-outline btn-sm" id="act-prev-day" style="padding:6px 8px">◀</button>
-                  <input type="date" id="act-date" value="${actDate}" style="flex:1;min-width:0;padding:6px 8px;font-size:12px" />
-                  <button type="button" class="btn btn-outline btn-sm" id="act-next-day" style="padding:6px 8px">▶</button>
-                </div>
-                <div class="grid grid-2" style="gap:6px">
-                  <input type="number" id="act-steps" placeholder="ก้าวเดิน" value="${esc(act.steps ?? "")}" min="0" />
-                  <input type="number" id="act-min" placeholder="คาร์ดิโอ (นาที)" value="${esc(act.activeMin ?? "")}" min="0" />
-                </div>
-                <div class="row" style="gap:5px;flex-wrap:nowrap">
-                  <select id="dash-act-type" style="flex:1;min-width:0;font-size:11.5px;padding:6px">
-                    ${C.ACTIVITY_PRESETS.map((p) => `<option value="${p.id}">${esc(p.label.split(" (")[0])}</option>`).join("")}
-                  </select>
-                  <input type="number" id="dash-act-val" placeholder="นาที/kcal" value="30" min="1" style="width:74px;padding:6px;font-size:12px" />
-                  <button type="button" class="btn btn-primary btn-sm" id="dash-add-act-item" style="padding:6px 9px">+</button>
-                </div>
-                ${(act.activities || []).length > 0 ? `
-                  <div class="row" style="gap:4px">
-                    ${act.activities.map((a) => {
-                      const k = C.calcActivityItemKcal(a, userWt);
-                      return `<span class="badge badge-raw" style="font-size:10px">${esc(a.label.split(" (")[0])} ${a.minutes ? `${a.minutes}น.` : ""}${k ? ` ~${k}` : ""} <button type="button" data-del-act-item="${actDate}::${a.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800">×</button></span>`;
-                    }).join("")}
-                  </div>` : ""}
-                <button class="btn btn-outline btn-sm" type="submit">💾 บันทึกก้าว/คาร์ดิโอ (${actDate.slice(5)})</button>
+
+              <form id="dash-activity-form" class="row" style="gap:6px">
+                <input type="number" id="act-steps" placeholder="👟 ก้าวเดินวันนั้น เช่น 9,000" value="${esc(act.steps ?? "")}" min="0" style="flex:1;min-width:130px;font-size:12px" />
+                <input type="hidden" id="act-min" value="${esc(act.activeMin ?? "")}" />
+                <button class="btn btn-outline btn-sm" type="submit">💾 บันทึกก้าว</button>
               </form>
+
+              ${(act.activities || []).length > 0 ? `
+                <div class="row" style="gap:5px">
+                  ${act.activities.map((a) => {
+                    const k = C.calcActivityItemKcal(a, userWt);
+                    return `<span class="badge badge-raw" style="font-size:11px">${esc(a.label.split(" (")[0])} ${a.minutes ? `${a.minutes} นาที` : ""}${k ? ` (~${k} kcal)` : ""} <button type="button" data-del-act-item="${actDate}::${a.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800;margin-left:2px">×</button></span>`;
+                  }).join("")}
+                </div>` : ""}
+
+              <div class="grid grid-3" style="gap:8px;background:var(--surface-alt);padding:10px 12px;border-radius:12px;font-size:12px">
+                <div><div style="font-size:10.5px;color:var(--muted)">🔥 กิจกรรมใช้ไป</div><b style="color:var(--brand)">~${C.fmt(actBurn.totalBurnKcal, 0)} kcal</b></div>
+                <div><div style="font-size:10.5px;color:var(--muted)">🔵 แคลขั้นต่ำ (Min)</div><b style="color:#38bdf8">${selMinKcal ? `${C.fmt(selMinKcal, 0)} kcal` : "—"}</b></div>
+                <div><div style="font-size:10.5px;color:var(--muted)">🔴 แคลมากสุด (Max)</div><b style="color:#f43f5e">${selMaxKcal ? `${C.fmt(selMaxKcal, 0)} kcal` : "—"}</b></div>
+              </div>
+
               ${recentActs.length ? `
-                <div class="stack" style="gap:4px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:11px">
-                  <span style="color:var(--muted)">ประวัติล่าสุด (แตะเพื่อแก้ไข):</span>
+                <div class="row" style="gap:6px;font-size:11px">
+                  <span style="color:var(--muted)">วันล่าสุด:</span>
                   ${recentActs.map(([d, v]) => {
                     const b = C.calcDailyActivityBurn(v, userWt);
-                    return `<div class="row-between" style="gap:4px">
-                      <button type="button" class="btn btn-ghost btn-sm" data-pick-act-date="${d}" style="padding:2px 4px;font-size:11px;color:${d === actDate ? "var(--brand)" : "var(--text)"};text-align:left">
-                        <b>${d.slice(5)}</b>: ${v.steps ? `${Number(v.steps).toLocaleString()} ก้าว` : ""}${b.totalBurnKcal > 0 ? ` · ~${b.totalBurnKcal} kcal` : v.activeMin ? ` · ${v.activeMin} นาที` : ""}
-                      </button>
-                      <button type="button" class="btn btn-ghost btn-sm" data-del-act-date="${d}" style="padding:1px 5px;color:var(--danger)" title="ลบ">×</button>
-                    </div>`;
+                    return `<button type="button" class="btn btn-ghost btn-sm" data-pick-act-date="${d}" style="padding:2px 6px;font-size:11px;color:${d === actDate ? "var(--brand)" : "var(--muted)"}"><b>${d.slice(5)}</b> (~${b.totalBurnKcal} kcal)</button>`;
                   }).join("")}
                 </div>` : ""}
             </div>
           </div>
 
           ${renderDailyEnergyBalanceCard(today, agg.totals.calories, goal, { allowInlineActivity: false })}
+
+          <!-- Compact Water & Active Program Strip -->
+          <div class="grid grid-2 stagger-3">
+            <div class="card card-hover row-between" style="padding:14px 18px">
+              <div>
+                <div class="card-sub" style="margin:0">💧 น้ำดื่มวันนี้</div>
+                <div class="kpi-val" style="font-size:20px;color:var(--info)">${C.fmt(C.dispWater(waterMl, state.settings.waterUnit), 0)} <span class="kpi-unit">${state.settings.waterUnit}${goal?.waterMl ? ` / ${C.fmt(C.dispWater(goal.waterMl, state.settings.waterUnit), 0)}` : ""}</span></div>
+              </div>
+              <div style="flex:1;max-width:180px">${goal?.waterMl ? progressBar(waterMl, goal.waterMl, "#38bdf8") : ""}</div>
+            </div>
+            <div class="card card-hover row-between" style="padding:14px 18px">
+              <div>
+                <div class="card-sub" style="margin:0">🏋️ โปรแกรมซ้อมปัจจุบัน</div>
+                <div style="font-size:14px;font-weight:700;margin-top:2px">${activeProg ? esc(activeProg.name) : "ยังไม่ได้เลือก"} · <span style="color:var(--brand)">${last7Sessions.length} ครั้ง/7วัน</span></div>
+              </div>
+              <button class="btn btn-outline btn-sm" data-goto="workout">เปิดหน้าซ้อม →</button>
+            </div>
+          </div>
 
           <div class="grid grid-2 stagger-4">
             <div class="card card-hover">
@@ -1078,9 +1174,9 @@
           </div>
 
           <div class="grid grid-2">
-            <div class="card"><div class="card-title">แคลอรี่รายวัน (14 วันล่าสุด)</div>${svgBarChart(cal14, "#10b981", "kcal")}</div>
+            <div class="card"><div class="card-title">แคลอรี่รายวัน (14 วันล่าสุด)</div>${svgBarChart(cal14, tDef.bar || "#10b981", "kcal")}</div>
             <div class="card"><div class="card-title">สัดส่วนมาโครวันนี้</div>${svgMacroDonut(agg.totals.protein, agg.totals.carbs, agg.totals.fat)}</div>
-            <div class="card"><div class="card-title">แนวโน้มน้ำหนักเฉลี่ยรายสัปดาห์ (${wu})</div>${svgLineChart(weightChart, "#38bdf8", wu)}</div>
+            <div class="card"><div class="card-title">แนวโน้มน้ำหนักเฉลี่ยรายสัปดาห์ (${wu})</div>${svgLineChart(weightChart, tDef.ringB || "#38bdf8", wu)}</div>
             <div class="card"><div class="card-title">Working Volume ต่อเซสชัน (${wu})</div>${svgBarChart(volChart, "#a78bfa", wu)}</div>
           </div>
         </div>
@@ -3107,6 +3203,34 @@
         save(); render(); toast(`ลบกิจกรรมวันที่ ${d} แล้ว`);
       }
     }));
+    // Dashboard 1-tap theme bubbles + live activity kcal preview
+    root.querySelectorAll("[data-quick-theme]").forEach((b) => b.addEventListener("click", () => {
+      state.settings.theme = b.dataset.quickTheme;
+      save(); render();
+      const picked = currentThemeDef();
+      toast(`${picked.emoji} เปลี่ยนเป็นธีม ${picked.name} (${picked.sub}) แล้ว`, false);
+    }));
+    const updateDashActPreview = () => {
+      const el = document.getElementById("dash-act-preview");
+      const typeEl = document.getElementById("dash-act-type");
+      const valEl = document.getElementById("dash-act-val");
+      if (!el || !typeEl || !valEl) return;
+      const type = typeEl.value;
+      const v = Number(valEl.value) || 0;
+      valEl.placeholder = type === "custom_kcal" ? "kcal" : "นาที";
+      const { weightKg } = getUserBmrAndWeight();
+      if (type === "custom_kcal") {
+        el.textContent = v > 0 ? `= ${Math.round(v)} kcal` : "กรอก kcal";
+      } else if (!weightKg) {
+        el.textContent = "กรอกน้ำหนักในโปรไฟล์";
+      } else {
+        const est = C.calcActivityItemKcal({ type, minutes: v }, weightKg);
+        el.textContent = `≈ ${est} kcal`;
+      }
+    };
+    document.getElementById("dash-act-type")?.addEventListener("change", updateDashActPreview);
+    document.getElementById("dash-act-val")?.addEventListener("input", updateDashActPreview);
+
     document.getElementById("toggle-day-act-panel")?.addEventListener("click", () => {
       ui.showDayActivityPanel = !ui.showDayActivityPanel;
       render();
