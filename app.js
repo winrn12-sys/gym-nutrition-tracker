@@ -46,6 +46,7 @@
         experienceLevel: null,
         primaryGoal: null,
         bmrFormula: "auto",
+        tdeeMode: "activity_multiplier",
         weightUnit: "kg",
         lengthUnit: "cm",
         waterUnit: "ml",
@@ -184,6 +185,7 @@
     showBodyProfileForm: false,
     showManualGoalForm: false,
     showDayActivityPanel: false,
+    showAppleHealthImport: false,
     workoutTab: "hub", // hub | exercises | tools | program | session
     selectedProgramId: null,
     activeSessionId: null,
@@ -860,17 +862,22 @@
     const latestInBody = [...(state.inbodyLogs || [])].sort((a, b) => b.measuredAt.localeCompare(a.measuredAt))[0] || null;
     const latestBody = [...(state.bodyMeasurements || [])].sort((a, b) => b.date.localeCompare(a.date)).find((m) => m.weightKg != null) || null;
     const weightKg = s.defaultWeightKg || latestInBody?.weightKg || latestBody?.weightKg || null;
+    const heightCm = s.heightCm || null;
+    const sex = s.sex || null;
+    const tdeeMode = s.tdeeMode === "component_based" ? "component_based" : "activity_multiplier";
+    const actObj = s.activityLevel ? C.ACTIVITY_LEVELS.find((a) => a.id === s.activityLevel) : null;
+    const activityMult = actObj?.mult || 1.2;
 
     if (s.measuredBmr && Number(s.measuredBmr) >= 600) {
-      return { bmr: Math.round(Number(s.measuredBmr)), bmrSource: "Measured BMR", weightKg };
+      return { bmr: Math.round(Number(s.measuredBmr)), bmrSource: "Measured BMR", weightKg, heightCm, sex, tdeeMode, activityMult };
     }
     if (latestInBody?.bmrKcal && Number(latestInBody.bmrKcal) >= 600) {
-      return { bmr: Math.round(Number(latestInBody.bmrKcal)), bmrSource: "InBody BMR", weightKg };
+      return { bmr: Math.round(Number(latestInBody.bmrKcal)), bmrSource: "InBody BMR", weightKg, heightCm, sex, tdeeMode, activityMult };
     }
     const probe = C.calculateTDEE({
-      sex: s.sex,
+      sex,
       age: s.age,
-      heightCm: s.heightCm,
+      heightCm,
       weightKg,
       bodyFatPct: s.bodyFatPct ?? latestInBody?.pbfPct ?? null,
       activityLevel: s.activityLevel || "sedentary",
@@ -878,70 +885,121 @@
       bmrFormula: s.bmrFormula || "auto"
     });
     if (probe && probe.ok) {
-      return { bmr: probe.bmr, bmrSource: probe.bmrLabel, weightKg };
+      return { bmr: probe.bmr, bmrSource: probe.bmrLabel, weightKg, heightCm, sex, tdeeMode, activityMult };
     }
-    return { bmr: null, bmrSource: null, weightKg };
+    return { bmr: null, bmrSource: null, weightKg, heightCm, sex, tdeeMode, activityMult };
   }
 
   function renderDailyEnergyBalanceCard(dateStr, consumedCalories, goal, { allowInlineActivity = false } = {}) {
-    const { bmr, weightKg } = getUserBmrAndWeight();
+    const prof = getUserBmrAndWeight();
+    const { bmr, weightKg, heightCm, sex, tdeeMode, activityMult } = prof;
     const actLog = state.activityLogs[dateStr] || { steps: "", activeMin: "", note: "", activities: [] };
     const evalRes = C.evaluateDailyEnergyBalance({
       consumedCalories,
       bmr,
       activeGoal: goal,
       activityLog: actLog,
-      weightKg
+      weightKg,
+      heightCm,
+      sex,
+      tdeeMode,
+      activityMult
     });
+    const sum = evalRes.summary;
+    const w = sum.walking;
     const acts = Array.isArray(actLog.activities) ? actLog.activities : [];
     const alertCls = evalRes.tone === "danger" ? "alert-warn" : evalRes.tone === "warn" ? "alert-warn" : evalRes.tone === "success" ? "alert-success" : "";
     const borderStyle = evalRes.belowBmr ? "border-color:rgba(244,63,94,0.55);background:var(--danger-soft);color:var(--danger)" : "";
 
     return `
-      <div class="card stack" style="gap:10px;padding:15px 18px">
+      <div class="card stack" style="gap:10px;padding:16px 18px">
         <div class="row-between">
           <div class="row" style="gap:6px;flex-wrap:wrap">
-            <span style="font-weight:700;font-size:13.5px">⚖️ ประเมินพลังงานประจำวันที่ ${dateStr}</span>
-            ${bmr ? `<span class="badge ${evalRes.belowBmr ? "badge-danger" : "badge-raw"}">BMR ขั้นต่ำ: ${C.fmt(bmr, 0)} kcal</span>` : `<span class="badge">ยังไม่มี BMR (กรอกใน Goals &amp; TDEE)</span>`}
-            ${evalRes.burn.totalBurnKcal > 0 ? `<span class="badge badge-cooked">🏃 กิจกรรมวันนั้น ~${C.fmt(evalRes.burn.totalBurnKcal, 0)} kcal</span>` : ""}
-            ${evalRes.suggestedExtraMax > 0 ? `<span class="badge badge-warn">ปรับเพิ่มได้ +${evalRes.suggestedExtraMin}–${evalRes.suggestedExtraMax} kcal</span>` : ""}
+            <span style="font-weight:700;font-size:13.5px">⚖️ Activity Summary &amp; ประเมินพลังงานวันที่ ${dateStr}</span>
+            <span class="badge ${tdeeMode === "component_based" ? "badge-cooked" : "badge-raw"}">${tdeeMode === "component_based" ? "Mode B: Component-Based" : "Mode A: Activity Multiplier"}</span>
+            <span class="badge">${esc(sum.primarySource)}</span>
+            <span class="badge ${sum.confidence === "high" ? "badge-cooked" : sum.confidence === "medium" ? "badge-raw" : "badge-warn"}">ความแม่นยำ: ${esc(sum.confidenceLabel)}</span>
           </div>
-          ${allowInlineActivity ? `<button type="button" class="btn btn-outline btn-sm btn-pill" id="toggle-day-act-panel">${ui.showDayActivityPanel ? "ซ่อนฟอร์มกิจกรรม" : "+ 🏃 กิจกรรมวันนี้"}</button>` : ""}
+          <div class="row" style="gap:6px">
+            <button type="button" class="btn btn-outline btn-sm btn-pill" data-toggle-tdee-mode title="สลับโหมดคำนวณ TDEE ระหว่าง Activity Multiplier และ Component-Based">
+              🔄 สลับเป็น ${tdeeMode === "component_based" ? "Activity Multiplier" : "Component-Based"}
+            </button>
+            ${allowInlineActivity ? `<button type="button" class="btn btn-outline btn-sm btn-pill" id="toggle-day-act-panel">${ui.showDayActivityPanel ? "ซ่อนฟอร์มกิจกรรม" : "+ 🏃 กิจกรรม / Apple Health"}</button>` : ""}
+          </div>
         </div>
 
         <div class="alert ${alertCls}" style="margin:0;${borderStyle}">
           <div style="font-weight:700">${esc(evalRes.headline)}</div>
           <div style="font-size:12px;margin-top:3px;opacity:0.95">${esc(evalRes.detail)}</div>
-          ${evalRes.burn.totalBurnKcal > 0 ? `<div style="font-size:11px;margin-top:4px;opacity:0.8">ℹ️ ค่าเผาผลาญกิจกรรมเป็นค่าประมาณตาม MET (${weightKg ? `อ้างอิงน้ำหนัก ${weightKg} kg` : "กรอกน้ำหนักใน Body Profile เพื่อคำนวณ MET"}) · หาก TDEE รวมการซ้อมนี้ไว้แล้วไม่จำเป็นต้องกินบวกซ้ำเต็มจำนวน</div>` : ""}
         </div>
+
+        <!-- Activity Summary Metrics (Section 6) -->
+        <div class="grid grid-4" style="gap:8px;background:var(--surface-alt);padding:11px 13px;border-radius:12px;font-size:12px">
+          <div>
+            <div style="font-size:10.5px;color:var(--muted)">👟 ก้าวเดิน / ระยะทาง</div>
+            <b>${w.steps > 0 ? `${w.steps.toLocaleString()} ก้าว` : "—"}</b>
+            <div style="font-size:10.5px;color:var(--muted)">${w.distanceKm ? `${w.distanceKm} km (${w.distanceSource === "measured" ? "วัดจริง" : `ช่วงก้าว ${w.strideM}m`})` : "—"}</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--muted)">🚶 แอปประมาณการเดิน (Net / Gross)</div>
+            <b>${w.appEstimatedNetKcal != null ? `${w.appEstimatedNetKcal} kcal (Net)` : "—"}</b>
+            <div style="font-size:10.5px;color:var(--muted)">${w.appEstimatedGrossKcal != null ? `Gross รวมพัก: ~${w.appEstimatedGrossKcal} kcal` : "กรอกก้าว+น้ำหนัก"}</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--muted)">🍎 Apple Health Active Energy</div>
+            <b style="color:var(--brand)">${w.appleHealthActiveKcal != null ? `${w.appleHealthActiveKcal} kcal` : "ยังไม่ได้กรอก/นำเข้า"}</b>
+            <div style="font-size:10.5px;color:var(--muted)">${w.appleHealthActiveKcal != null ? "ใช้เป็นหลัก (ไม่บวกซ้ำกับแอป)" : "ไม่ต้องใช้ Apple Watch"}</div>
+          </div>
+          <div>
+            <div style="font-size:10.5px;color:var(--muted)">🏋️ Workout Net / Additional Active</div>
+            <b>${sum.workoutNetKcal} kcal / +${sum.additionalActiveKcal} kcal</b>
+            <div style="font-size:10.5px;color:var(--muted)">${tdeeMode === "component_based" ? "บวกเพิ่มจากฐาน Sedentary" : "โหมด Multiplier ไม่บวกซ้ำ"}</div>
+          </div>
+        </div>
+
+        <!-- 5 Separate Energy Concepts (Section 7) -->
+        <div class="row" style="gap:8px;font-size:11.5px;color:var(--muted)">
+          <span>BMR: <b style="color:var(--text)">${sum.bmr ?? "—"}</b></span> ·
+          <span>Baseline TDEE: <b style="color:var(--text)">${sum.baselineTdee ?? "—"}</b></span> ·
+          <span>Additional Active: <b style="color:var(--brand)">+${sum.additionalActiveKcal}</b></span> ·
+          <span>Total Est. TDEE: <b style="color:var(--info)">${sum.totalEstimatedTdee ?? "—"} kcal</b></span> ·
+          <span>Active Target: <b style="color:var(--text)">${goal ? `${formatCalorieTarget(goal)} kcal` : "—"}</b></span>
+        </div>
+
+        ${sum.overlapWarnings.length > 0 ? `
+          <div style="font-size:11.5px;color:var(--warning);background:var(--warning-soft);padding:8px 11px;border-radius:10px">
+            ${sum.overlapWarnings.map((msg) => `• ${esc(msg)}`).join("<br/>")}
+          </div>` : ""}
 
         ${acts.length > 0 ? `
           <div class="row" style="gap:6px">
-            <span style="font-size:11px;color:var(--muted)">กิจกรรมวันที่ ${dateStr}:</span>
+            <span style="font-size:11px;color:var(--muted)">กิจกรรมวันที่ ${dateStr} (Net MET):</span>
             ${acts.map((a) => {
-              const kcal = C.calcActivityItemKcal(a, weightKg);
-              return `<span class="badge badge-raw">${esc(a.label.split(" (")[0])} ${a.minutes ? `${a.minutes} นาที` : ""}${kcal > 0 ? ` (~${kcal} kcal)` : ""} <button type="button" data-del-act-item="${dateStr}::${a.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800;margin-left:3px">×</button></span>`;
+              const kcal = C.calcActivityItemKcal(a, weightKg, { netOnly: true });
+              return `<span class="badge badge-raw">${esc(a.label.split(" (")[0])} ${a.minutes ? `${a.minutes} นาที` : ""}${kcal > 0 ? ` (~${kcal} Net kcal)` : ""} <button type="button" data-del-act-item="${dateStr}::${a.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800;margin-left:3px">×</button></span>`;
             }).join("")}
-            ${Number(actLog.steps) > 0 ? `<span class="badge">👟 ${Number(actLog.steps).toLocaleString()} ก้าว${evalRes.burn.extraStepsBurnKcal > 0 ? ` (+${evalRes.burn.extraStepsBurnKcal} kcal)` : ""}</span>` : ""}
           </div>` : ""}
 
         ${allowInlineActivity && ui.showDayActivityPanel ? `
-          <form class="add-act-item-form stack" data-act-target-date="${dateStr}" style="background:var(--surface-alt);padding:11px;border-radius:11px;gap:8px">
+          <form class="add-act-item-form stack" data-act-target-date="${dateStr}" style="background:var(--surface-alt);padding:12px;border-radius:11px;gap:8px">
             <div class="grid grid-4" style="gap:8px;align-items:end">
-              <div class="field" style="grid-column:span 2"><label>ประเภทกิจกรรม</label>
+              <div class="field"><label>👟 ก้าวเดิน iPhone (Steps)</label><input type="number" name="steps" min="0" value="${esc(actLog.steps ?? "")}" placeholder="เช่น 9100" /></div>
+              <div class="field"><label>📍 ระยะทาง (km, ถ้ามี)</label><input type="number" step="0.01" name="distanceKm" min="0" value="${esc(actLog.distanceKm ?? "")}" placeholder="เช่น 6.6" /></div>
+              <div class="field"><label>🍎 Apple Health Active (kcal)</label><input type="number" name="appleHealthActiveKcal" min="0" value="${esc(actLog.appleHealthActiveKcal ?? "")}" placeholder="เช่น 320" /></div>
+              <div class="field"><label>🛌 Resting Energy (kcal)</label><input type="number" name="appleHealthRestingKcal" min="0" value="${esc(actLog.appleHealthRestingKcal ?? "")}" placeholder="ไม่บังคับ" /></div>
+            </div>
+            <div class="grid grid-4" style="gap:8px;align-items:end">
+              <div class="field" style="grid-column:span 2"><label>+ เพิ่มกิจกรรมเสริม (Workout / กีฬา)</label>
                 <select name="type">
+                  <option value="">-- ไม่เพิ่มกิจกรรมใหม่ (บันทึกเฉพาะก้าว/Apple Health) --</option>
                   ${C.ACTIVITY_PRESETS.map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join("")}
                 </select>
               </div>
-              <div class="field"><label>ระยะเวลา (นาที)</label><input type="number" name="minutes" min="1" placeholder="เช่น 30" value="30" /></div>
-              <div class="field"><label>หรือแคลอรี่เอง (kcal)</label><input type="number" name="customKcal" min="1" placeholder="ว่าง = คำนวณ MET" /></div>
+              <div class="field"><label>ระยะเวลา (นาที)</label><input type="number" name="minutes" min="1" placeholder="เช่น 30" /></div>
+              <div class="field"><label>หรือ Active kcal เอง</label><input type="number" name="customKcal" min="1" placeholder="ว่าง = คำนวณ Net MET" /></div>
             </div>
-            <div class="row-between">
-              <div class="row" style="gap:6px">
-                <label style="font-size:11.5px;color:var(--muted)">ก้าวเดินวันนั้น:</label>
-                <input type="number" name="steps" min="0" value="${esc(actLog.steps ?? "")}" placeholder="เช่น 9500" style="width:110px;padding:6px 8px" />
-              </div>
-              <button type="submit" class="btn btn-primary btn-sm">+ บันทึกกิจกรรมวันที่ ${dateStr.slice(5)}</button>
+            <div style="text-align:right">
+              <button type="submit" class="btn btn-primary btn-sm">💾 บันทึกข้อมูลกิจกรรมวันที่ ${dateStr.slice(5)}</button>
             </div>
           </form>` : ""}
       </div>`;
@@ -958,31 +1016,40 @@
     const goal = activeNutritionGoalFor(today);
     const actDate = ui.activityDate || today;
     const act = state.activityLogs[actDate] || { steps: "", activeMin: "", note: "", activities: [] };
-    const { bmr: userBmr, weightKg: userWt } = getUserBmrAndWeight();
+    const { bmr: userBmr, weightKg: userWt, heightCm: userHt, sex: userSex, tdeeMode, activityMult } = getUserBmrAndWeight();
     const todayAct = state.activityLogs[today] || { steps: "", activeMin: "", note: "", activities: [] };
     const todayEval = C.evaluateDailyEnergyBalance({
       consumedCalories: agg.totals.calories,
       bmr: userBmr,
       activeGoal: goal,
       activityLog: todayAct,
-      weightKg: userWt
+      weightKg: userWt,
+      heightCm: userHt,
+      sex: userSex,
+      tdeeMode,
+      activityMult
     });
     const actEvalForSelected = C.evaluateDailyEnergyBalance({
       consumedCalories: dayNutrition(actDate).agg.totals.calories,
       bmr: userBmr,
       activeGoal: activeNutritionGoalFor(actDate),
       activityLog: act,
-      weightKg: userWt
+      weightKg: userWt,
+      heightCm: userHt,
+      sex: userSex,
+      tdeeMode,
+      activityMult
     });
     const actBurn = actEvalForSelected.burn;
-    // Daily Min & Max for the Calorie Ring (respects BMR floor and today's logged activity!)
+    const actSummary = actEvalForSelected.summary;
+    // Daily Min & Max for the Calorie Ring (respects BMR floor & TDEE mode without double counting)
     const ringMinKcal = Math.max(userBmr || 0, todayEval.adjustedMin || (goal ? (goal.caloriesMin ?? goal.calories) : 0)) || null;
     const ringMaxKcal = todayEval.adjustedMax || (goal ? (goal.caloriesMax ?? goal.calories) : null) || ringMinKcal;
     const selMinKcal = Math.max(userBmr || 0, actEvalForSelected.adjustedMin || (activeNutritionGoalFor(actDate)?.caloriesMin ?? activeNutritionGoalFor(actDate)?.calories ?? 0)) || null;
     const selMaxKcal = actEvalForSelected.adjustedMax || (activeNutritionGoalFor(actDate)?.caloriesMax ?? activeNutritionGoalFor(actDate)?.calories ?? null) || selMinKcal;
     const tDef = currentThemeDef();
     const recentActs = Object.entries(state.activityLogs || {})
-      .filter(([, v]) => v && (v.steps !== "" && v.steps != null || v.activeMin !== "" && v.activeMin != null || (v.note || "").trim() !== "" || (Array.isArray(v.activities) && v.activities.length > 0)))
+      .filter(([, v]) => v && (v.steps !== "" && v.steps != null || v.distanceKm || v.appleHealthActiveKcal || v.activeMin !== "" && v.activeMin != null || (Array.isArray(v.activities) && v.activities.length > 0)))
       .sort(([a], [b]) => b.localeCompare(a))
       .slice(0, 3);
 
@@ -1059,48 +1126,66 @@
               </div>
             </div>
 
-            <!-- FIRST-SCREEN DAILY ACTIVITY & LIVE BURN CALCULATOR -->
+            <!-- FIRST-SCREEN IPHONE STEPS, APPLE HEALTH & DAILY ACTIVITY CALCULATOR -->
             <div class="card card-hover stagger-2 stack" style="gap:10px">
               <div class="row-between">
                 <div>
-                  <div class="card-title" style="margin:0">🏃 กิจกรรมประจำวัน &amp; คำนวณแคลที่ใช้ทันที</div>
-                  <div class="card-sub" style="margin:2px 0 0">กรอกสิ่งที่ทำในวันนั้นเพื่อดูแคลที่เผาผลาญ และช่วง Min–Max ที่ควรทาน</div>
+                  <div class="card-title" style="margin:0">🏃 ก้าวเดิน iPhone / Apple Health &amp; กิจกรรม</div>
+                  <div class="card-sub" style="margin:2px 0 0">ไม่ต้องใช้ Apple Watch · แยก Net vs Gross ชัดเจน ไม่นับซ้ำ</div>
                 </div>
                 <div class="row" style="gap:4px">
                   ${actDate !== today ? `<button type="button" class="btn btn-ghost btn-sm" id="act-today-btn" style="padding:3px 7px;font-size:11px;color:var(--brand)">วันนี้</button>` : ""}
                   <button type="button" class="btn btn-outline btn-sm" id="act-prev-day" style="padding:4px 8px">◀</button>
-                  <input type="date" id="act-date" value="${actDate}" style="width:128px;padding:4px 6px;font-size:11.5px" />
+                  <input type="date" id="act-date" value="${actDate}" style="width:126px;padding:4px 6px;font-size:11.5px" />
                   <button type="button" class="btn btn-outline btn-sm" id="act-next-day" style="padding:4px 8px">▶</button>
                 </div>
               </div>
 
+              <form id="dash-activity-form" class="stack" style="gap:7px">
+                <div class="grid grid-3" style="gap:6px">
+                  <div class="field"><label style="font-size:10.5px">👟 ก้าวเดิน iPhone</label><input type="number" id="act-steps" placeholder="เช่น 9100" value="${esc(act.steps ?? "")}" min="0" style="padding:6px 8px;font-size:12px" /></div>
+                  <div class="field"><label style="font-size:10.5px">📍 ระยะทาง (km)</label><input type="number" step="0.01" id="act-dist" placeholder="ว่าง=คำนวณช่วงก้าว" value="${esc(act.distanceKm ?? "")}" min="0" style="padding:6px 8px;font-size:12px" /></div>
+                  <div class="field"><label style="font-size:10.5px">🍎 Apple Health Active</label><input type="number" id="act-ah-kcal" placeholder="kcal (ถ้ามี)" value="${esc(act.appleHealthActiveKcal ?? "")}" min="0" style="padding:6px 8px;font-size:12px" /></div>
+                </div>
+                <input type="hidden" id="act-min" value="${esc(act.activeMin ?? "")}" />
+                <div class="row-between" style="gap:6px">
+                  <button type="button" class="btn btn-ghost btn-sm" id="toggle-ah-import-btn" style="font-size:11.5px;padding:4px 8px">🍎 นำเข้าไฟล์/Shortcut Apple Health</button>
+                  <button class="btn btn-primary btn-sm" type="submit">💾 บันทึกก้าว/Apple Health (${actDate.slice(5)})</button>
+                </div>
+              </form>
+
+              ${ui.showAppleHealthImport ? `
+                <div style="background:var(--surface-alt);padding:10px;border-radius:11px;font-size:11.5px" class="stack">
+                  <div><b>🍎 นำเข้าข้อมูล Apple Health จาก iPhone (ไม่ใช้ Apple Watch)</b></div>
+                  <div style="color:var(--muted)">เว็บเบราว์เซอร์ไม่สามารถดึง HealthKit โดยตรงได้ (ข้อจำกัด iOS) สามารถวาง JSON จาก iPhone Apple Shortcut หรืออัปโหลดไฟล์ CSV (<code>date,steps,distance_km,active_kcal,resting_kcal</code>) ได้ทันที:</div>
+                  <textarea id="ah-import-text" rows="2" placeholder='{"date":"${actDate}","steps":9100,"distanceKm":6.6,"activeEnergyKcal":320}' style="font-size:11.5px;padding:7px"></textarea>
+                  <div class="row-between">
+                    <label class="btn btn-outline btn-sm" style="cursor:pointer;font-size:11px">📂 เลือกไฟล์ CSV/JSON<input type="file" id="ah-import-file" accept=".json,.csv,.txt" style="display:none" /></label>
+                    <button type="button" class="btn btn-primary btn-sm" id="ah-import-apply-btn">นำเข้าข้อมูล</button>
+                  </div>
+                </div>` : ""}
+
               <div class="row" style="gap:6px">
-                <select id="dash-act-type" style="flex:2;min-width:140px;font-size:12px">
+                <select id="dash-act-type" style="flex:2;min-width:130px;font-size:12px;padding:6px">
                   ${C.ACTIVITY_PRESETS.map((p) => `<option value="${p.id}">${esc(p.label)}</option>`).join("")}
                 </select>
-                <input type="number" id="dash-act-val" placeholder="นาที" value="30" min="1" style="width:76px;font-size:12px" />
+                <input type="number" id="dash-act-val" placeholder="นาที" value="30" min="1" style="width:68px;font-size:12px;padding:6px" />
                 <span class="badge badge-cooked" id="dash-act-preview" style="white-space:nowrap">
-                  ${userWt ? `≈ ${C.calcActivityItemKcal({ type: "brisk_walk", minutes: 30 }, userWt)} kcal` : "ใส่น้ำหนักก่อน"}
+                  ${userWt ? `≈ ${C.calcActivityItemKcal({ type: "brisk_walk", minutes: 30 }, userWt, { netOnly: true })} Net` : "ใส่น้ำหนัก"}
                 </span>
-                <button type="button" class="btn btn-primary btn-sm" id="dash-add-act-item">+ เพิ่ม</button>
+                <button type="button" class="btn btn-outline btn-sm" id="dash-add-act-item">+ เพิ่ม</button>
               </div>
-
-              <form id="dash-activity-form" class="row" style="gap:6px">
-                <input type="number" id="act-steps" placeholder="👟 ก้าวเดินวันนั้น เช่น 9,000" value="${esc(act.steps ?? "")}" min="0" style="flex:1;min-width:130px;font-size:12px" />
-                <input type="hidden" id="act-min" value="${esc(act.activeMin ?? "")}" />
-                <button class="btn btn-outline btn-sm" type="submit">💾 บันทึกก้าว</button>
-              </form>
 
               ${(act.activities || []).length > 0 ? `
                 <div class="row" style="gap:5px">
                   ${act.activities.map((a) => {
-                    const k = C.calcActivityItemKcal(a, userWt);
-                    return `<span class="badge badge-raw" style="font-size:11px">${esc(a.label.split(" (")[0])} ${a.minutes ? `${a.minutes} นาที` : ""}${k ? ` (~${k} kcal)` : ""} <button type="button" data-del-act-item="${actDate}::${a.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800;margin-left:2px">×</button></span>`;
+                    const k = C.calcActivityItemKcal(a, userWt, { netOnly: true });
+                    return `<span class="badge badge-raw" style="font-size:11px">${esc(a.label.split(" (")[0])} ${a.minutes ? `${a.minutes}น.` : ""}${k ? ` (~${k} Net)` : ""} <button type="button" data-del-act-item="${actDate}::${a.id}" style="background:none;border:none;color:inherit;cursor:pointer;font-weight:800;margin-left:2px">×</button></span>`;
                   }).join("")}
                 </div>` : ""}
 
               <div class="grid grid-3" style="gap:8px;background:var(--surface-alt);padding:10px 12px;border-radius:12px;font-size:12px">
-                <div><div style="font-size:10.5px;color:var(--muted)">🔥 กิจกรรมใช้ไป</div><b style="color:var(--brand)">~${C.fmt(actBurn.totalBurnKcal, 0)} kcal</b></div>
+                <div><div style="font-size:10.5px;color:var(--muted)">🔥 Net Active (${esc(actSummary.primarySource)})</div><b style="color:var(--brand)">~${C.fmt(actSummary.totalNetActiveKcal, 0)} kcal</b></div>
                 <div><div style="font-size:10.5px;color:var(--muted)">🔵 แคลขั้นต่ำ (Min)</div><b style="color:#38bdf8">${selMinKcal ? `${C.fmt(selMinKcal, 0)} kcal` : "—"}</b></div>
                 <div><div style="font-size:10.5px;color:var(--muted)">🔴 แคลมากสุด (Max)</div><b style="color:#f43f5e">${selMaxKcal ? `${C.fmt(selMaxKcal, 0)} kcal` : "—"}</b></div>
               </div>
@@ -1109,8 +1194,8 @@
                 <div class="row" style="gap:6px;font-size:11px">
                   <span style="color:var(--muted)">วันล่าสุด:</span>
                   ${recentActs.map(([d, v]) => {
-                    const b = C.calcDailyActivityBurn(v, userWt);
-                    return `<button type="button" class="btn btn-ghost btn-sm" data-pick-act-date="${d}" style="padding:2px 6px;font-size:11px;color:${d === actDate ? "var(--brand)" : "var(--muted)"}"><b>${d.slice(5)}</b> (~${b.totalBurnKcal} kcal)</button>`;
+                    const b = C.calcDailyActivityBurn(v, userWt, { heightCm: userHt, sex: userSex, bmr: userBmr });
+                    return `<button type="button" class="btn btn-ghost btn-sm" data-pick-act-date="${d}" style="padding:2px 6px;font-size:11px;color:${d === actDate ? "var(--brand)" : "var(--muted)"}"><b>${d.slice(5)}</b> (${v.steps ? `${Number(v.steps).toLocaleString()} ก้าว · ` : ""}~${b.totalBurnKcal} Net)</button>`;
                   }).join("")}
                 </div>` : ""}
             </div>
@@ -3224,12 +3309,61 @@
       } else if (!weightKg) {
         el.textContent = "กรอกน้ำหนักในโปรไฟล์";
       } else {
-        const est = C.calcActivityItemKcal({ type, minutes: v }, weightKg);
-        el.textContent = `≈ ${est} kcal`;
+        const est = C.calcActivityItemKcal({ type, minutes: v }, weightKg, { netOnly: true });
+        el.textContent = `≈ ${est} Net`;
       }
     };
     document.getElementById("dash-act-type")?.addEventListener("change", updateDashActPreview);
     document.getElementById("dash-act-val")?.addEventListener("input", updateDashActPreview);
+
+    // TDEE Mode Switcher (Mode A: Activity Multiplier vs Mode B: Component-Based)
+    root.querySelectorAll("[data-toggle-tdee-mode]").forEach((b) => b.addEventListener("click", () => {
+      state.settings.tdeeMode = state.settings.tdeeMode === "component_based" ? "activity_multiplier" : "component_based";
+      save(); render();
+      toast(
+        state.settings.tdeeMode === "component_based"
+          ? "🔄 สลับเป็น Component-Based Mode (ฐาน Sedentary + บวก Net Active แยก)"
+          : "🔄 สลับเป็น Activity Multiplier Mode (รวมกิจกรรมในตัวคูณ TDEE ไม่บวกซ้ำ)"
+      );
+    }));
+
+    // Apple Health JSON / CSV Import (iPhone Shortcuts / Export — No Apple Watch required)
+    document.getElementById("toggle-ah-import-btn")?.addEventListener("click", () => {
+      ui.showAppleHealthImport = !ui.showAppleHealthImport;
+      render();
+    });
+    const importAppleHealthText = (txt) => {
+      try {
+        const rows = C.parseAppleHealthPayload(txt);
+        for (const r of rows) {
+          const prev = state.activityLogs[r.date] || { activities: [] };
+          state.activityLogs[r.date] = {
+            ...prev,
+            steps: r.steps != null ? r.steps : prev.steps,
+            distanceKm: r.distanceKm != null ? r.distanceKm : prev.distanceKm,
+            appleHealthActiveKcal: r.appleHealthActiveKcal != null ? r.appleHealthActiveKcal : prev.appleHealthActiveKcal,
+            appleHealthRestingKcal: r.appleHealthRestingKcal != null ? r.appleHealthRestingKcal : prev.appleHealthRestingKcal,
+            source: "Apple Health"
+          };
+        }
+        ui.showAppleHealthImport = false;
+        save(); render();
+        toast(`🍎 นำเข้าข้อมูล Apple Health สำเร็จ ${rows.length} วันแล้ว (ไม่บวกซ้ำกับค่าประมาณแอป)`);
+      } catch (err) {
+        alert(err.message);
+      }
+    };
+    document.getElementById("ah-import-apply-btn")?.addEventListener("click", () => {
+      const txt = document.getElementById("ah-import-text")?.value || "";
+      importAppleHealthText(txt);
+    });
+    document.getElementById("ah-import-file")?.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => importAppleHealthText(reader.result);
+      reader.readAsText(file);
+    });
 
     document.getElementById("toggle-day-act-panel")?.addEventListener("click", () => {
       ui.showDayActivityPanel = !ui.showDayActivityPanel;
@@ -3261,10 +3395,13 @@
       const mins = f.elements.minutes.value ? Number(f.elements.minutes.value) : null;
       const customKcal = f.elements.customKcal.value ? Number(f.elements.customKcal.value) : null;
       const steps = f.elements.steps.value;
+      const distanceKm = f.elements.distanceKm?.value ? Number(f.elements.distanceKm.value) : null;
+      const appleHealthActiveKcal = f.elements.appleHealthActiveKcal?.value ? Number(f.elements.appleHealthActiveKcal.value) : null;
+      const appleHealthRestingKcal = f.elements.appleHealthRestingKcal?.value ? Number(f.elements.appleHealthRestingKcal.value) : null;
       const preset = C.ACTIVITY_PRESETS.find((p) => p.id === type);
       const curr = state.activityLogs[targetDate] || { steps: "", activeMin: "", note: "", activities: [] };
       const list = Array.isArray(curr.activities) ? [...curr.activities] : [];
-      if ((type === "custom_kcal" && customKcal > 0) || (type !== "custom_kcal" && (mins > 0 || customKcal > 0))) {
+      if (type && ((type === "custom_kcal" && customKcal > 0) || (type !== "custom_kcal" && (mins > 0 || customKcal > 0)))) {
         list.push({
           id: uid("act"),
           type,
@@ -3274,8 +3411,15 @@
           customKcal: customKcal > 0 ? customKcal : null
         });
       }
-      state.activityLogs[targetDate] = { ...curr, steps, activities: list };
-      save(); render(); toast(`🏃 บันทึกกิจกรรมวันที่ ${targetDate} และประเมินพลังงานใหม่แล้ว`);
+      state.activityLogs[targetDate] = {
+        ...curr,
+        steps,
+        distanceKm,
+        appleHealthActiveKcal,
+        appleHealthRestingKcal,
+        activities: list
+      };
+      save(); render(); toast(`🏃 บันทึกข้อมูลกิจกรรมวันที่ ${targetDate} และประเมินพลังงานใหม่แล้ว`);
     }));
     root.querySelectorAll("[data-del-act-item]").forEach((b) => b.addEventListener("click", () => {
       const [d, aid] = b.dataset.delActItem.split("::");
@@ -3289,16 +3433,25 @@
       const targetDate = document.getElementById("act-date")?.value || ui.activityDate || C.todayStr();
       ui.activityDate = targetDate;
       const steps = document.getElementById("act-steps").value;
+      const distanceKm = document.getElementById("act-dist")?.value ? Number(document.getElementById("act-dist").value) : null;
+      const appleHealthActiveKcal = document.getElementById("act-ah-kcal")?.value ? Number(document.getElementById("act-ah-kcal").value) : null;
       const activeMin = document.getElementById("act-min").value;
       const existing = state.activityLogs[targetDate] || {};
       const activities = Array.isArray(existing.activities) ? existing.activities : [];
-      if (!steps && !activeMin && activities.length === 0) {
+      if (!steps && !distanceKm && !appleHealthActiveKcal && !activeMin && activities.length === 0) {
         delete state.activityLogs[targetDate];
         save(); render(); toast(`ลบข้อมูลกิจกรรมวันที่ ${targetDate} แล้ว`);
         return;
       }
-      state.activityLogs[targetDate] = { ...existing, steps, activeMin, activities };
-      save(); render(); toast(`✓ บันทึกกิจกรรมวันที่ ${targetDate} แล้ว`);
+      state.activityLogs[targetDate] = {
+        ...existing,
+        steps,
+        distanceKm,
+        appleHealthActiveKcal,
+        activeMin,
+        activities
+      };
+      save(); render(); toast(`✓ บันทึกก้าวเดิน/Apple Health วันที่ ${targetDate} แล้ว`);
     });
 
     // Workout tabs & tools

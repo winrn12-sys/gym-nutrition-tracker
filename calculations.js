@@ -994,81 +994,366 @@ window.CALC = (() => {
     );
   }
 
-  // ---- DAILY ACTIVITY BURN & BMR / DAILY ENERGY BALANCE EVALUATION ----
-  // Standard MET estimates (Compendium of Physical Activities). Always labeled as estimates.
+  // ---- IPHONE APPLE HEALTH & VALIDATED WALKING ENERGY ENGINE ----
+  // Hierarchy (Section 4):
+  //   Tier 1: Actual Apple Health Active Energy (if imported/entered)
+  //   Tier 2: Walking Distance + User Weight (ACSM/Hall net walking cost)
+  //   Tier 3: Step Count + Personalized Stride Length (height & sex) + Weight
+  //   Tier 4: Step Count + Weight fallback (default 0.72m stride, low confidence)
+  // Always separates Gross Calories vs Net Active Calories (above resting 1.0 MET).
   const ACTIVITY_PRESETS = [
-    { id: "brisk_walk", label: "🚶 เดินเร็ว / เดินชัน (Brisk / Incline Walk)", met: 4.5 },
-    { id: "jogging", label: "🏃 วิ่งจ็อกกิ้ง (Jogging)", met: 7.5 },
-    { id: "cycling", label: "🚴 ปั่นจักรยาน (Cycling)", met: 6.8 },
-    { id: "swimming", label: "🏊 ว่ายน้ำ (Swimming)", met: 7.0 },
-    { id: "weights", label: "🏋️ เวทเทรนนิ่ง (Weight Training)", met: 5.0 },
-    { id: "hiit", label: "🔥 HIIT / คาร์ดิโอหนัก (HIIT)", met: 8.5 },
-    { id: "yoga_pilates", label: "🧘 โยคะ / พิลาทิส / ยืดเหยียด", met: 3.0 },
-    { id: "sports", label: "🏸 กีฬา (แบดมินตัน / บาส / ฟุตบอล)", met: 6.5 },
-    { id: "housework", label: "🧹 งานบ้าน / เดินทำงานหนัก", met: 3.3 },
-    { id: "custom_kcal", label: "⌚ กรอกแคลอรี่เอง (เช่น จากนาฬิกา)", met: null }
+    { id: "brisk_walk", label: "🚶 เดินเร็ว / เดินชัน (Brisk / Incline Walk)", met: 4.5, overlapsSteps: true },
+    { id: "jogging", label: "🏃 วิ่งจ็อกกิ้ง / ลู่วิ่ง (Jogging / Treadmill)", met: 7.5, overlapsSteps: true },
+    { id: "cycling", label: "🚴 ปั่นจักรยาน (Cycling)", met: 6.8, overlapsSteps: false },
+    { id: "swimming", label: "🏊 ว่ายน้ำ (Swimming)", met: 7.0, overlapsSteps: false },
+    { id: "weights", label: "🏋️ เวทเทรนนิ่ง (Weight Training)", met: 5.0, overlapsSteps: false },
+    { id: "hiit", label: "🔥 HIIT / คาร์ดิโอหนัก (HIIT)", met: 8.5, overlapsSteps: false },
+    { id: "yoga_pilates", label: "🧘 โยคะ / พิลาทิส / ยืดเหยียด", met: 3.0, overlapsSteps: false },
+    { id: "sports", label: "🏸 กีฬา (แบดมินตัน / บาส / ฟุตบอล)", met: 6.5, overlapsSteps: true },
+    { id: "housework", label: "🧹 งานบ้าน / เดินทำงานหนัก", met: 3.3, overlapsSteps: true },
+    { id: "custom_kcal", label: "✏️ กรอกแคลอรี่ Active เอง (เช่น จากเครื่องออกกำลังกาย)", met: null, overlapsSteps: false }
   ];
 
-  function calcActivityItemKcal(item, weightKg) {
+  function estimateStrideLengthM({ heightCm = null, sex = null } = {}) {
+    const ht = heightCm !== null && heightCm !== "" && Number.isFinite(Number(heightCm)) && Number(heightCm) > 50 && Number(heightCm) < 300
+      ? Number(heightCm)
+      : null;
+    if (ht === null) {
+      return { strideM: 0.72, personalized: false, basis: "ค่าประมาณมาตรฐาน 0.72 m (ยังไม่ได้ระบุส่วนสูง)" };
+    }
+    const factor = sex === "male" ? 0.415 : sex === "female" ? 0.413 : 0.414;
+    const strideM = (ht * factor) / 100;
+    return {
+      strideM: Number(strideM.toFixed(4)),
+      personalized: true,
+      basis: `${ht} cm × ${factor} (${sex === "male" ? "ชาย" : sex === "female" ? "หญิง" : "ทั่วไป"}) = ${strideM.toFixed(3)} m/ก้าว`
+    };
+  }
+
+  function calculateWalkingEnergy({
+    steps = null,
+    distanceKm = null,
+    durationMin = null,
+    speedKmh = null,
+    weightKg = null,
+    heightCm = null,
+    sex = null,
+    bmr = null,
+    appleHealthActiveKcal = null
+  } = {}) {
+    const warnings = [];
+    const wt = weightKg !== null && weightKg !== "" && Number.isFinite(Number(weightKg)) && Number(weightKg) > 20 ? Number(weightKg) : null;
+    const stp = steps !== null && steps !== "" && Number.isFinite(Number(steps)) && Number(steps) > 0 ? Math.round(Number(steps)) : 0;
+    const distInput = distanceKm !== null && distanceKm !== "" && Number.isFinite(Number(distanceKm)) && Number(distanceKm) > 0 ? Number(distanceKm) : null;
+    const durInput = durationMin !== null && durationMin !== "" && Number.isFinite(Number(durationMin)) && Number(durationMin) > 0 ? Number(durationMin) : null;
+    const spdInput = speedKmh !== null && speedKmh !== "" && Number.isFinite(Number(speedKmh)) && Number(speedKmh) >= 1.5 && Number(speedKmh) <= 12 ? Number(speedKmh) : null;
+    const ahActive = appleHealthActiveKcal !== null && appleHealthActiveKcal !== "" && Number.isFinite(Number(appleHealthActiveKcal)) && Number(appleHealthActiveKcal) > 0
+      ? Math.round(Number(appleHealthActiveKcal))
+      : null;
+
+    const strideInfo = estimateStrideLengthM({ heightCm, sex });
+
+    // Resolve walking distance (prefer measured distance over step*stride estimate)
+    let resolvedDistanceKm = null;
+    let distanceSource = null;
+    if (distInput !== null) {
+      resolvedDistanceKm = Number(distInput.toFixed(2));
+      distanceSource = "measured";
+    } else if (stp > 0) {
+      resolvedDistanceKm = Number(((stp * strideInfo.strideM) / 1000).toFixed(2));
+      distanceSource = strideInfo.personalized ? "steps_personalized_stride" : "steps_fallback_stride";
+    }
+
+    // Resolve walking speed & duration
+    let resolvedSpeedKmh = spdInput;
+    let resolvedDurationMin = durInput;
+    if (resolvedSpeedKmh === null && resolvedDistanceKm !== null && resolvedDurationMin !== null && resolvedDurationMin > 0) {
+      resolvedSpeedKmh = Number((resolvedDistanceKm / (resolvedDurationMin / 60)).toFixed(2));
+    }
+    if (resolvedSpeedKmh === null) resolvedSpeedKmh = 4.8; // Typical level walking speed (~80 m/min)
+    if (resolvedDurationMin === null && resolvedDistanceKm !== null && resolvedSpeedKmh > 0) {
+      resolvedDurationMin = Math.round((resolvedDistanceKm / resolvedSpeedKmh) * 60);
+    }
+
+    // Validated ACSM / Hall level-walking energy equations:
+    //   Net Walking Cost (above resting 1.0 MET) ≈ 0.50 kcal/kg/km at <= 5.0 km/h,
+    //   rising +0.04 kcal/kg/km per km/h above 5.0 km/h (biomechanical brisk-walking cost).
+    //   Resting energy during walk = (BMR / 1440) × durationMin (or 1.0 MET = 3.5 mL/kg/min).
+    //   Gross Walking Calories = Net Active + Resting during walk.
+    let appEstimatedNetKcal = null;
+    let appEstimatedGrossKcal = null;
+    let restingDuringWalkKcal = null;
+
+    if (wt !== null && resolvedDistanceKm !== null && resolvedDistanceKm > 0) {
+      const speedBonus = Math.max(0, Math.min(3.5, resolvedSpeedKmh - 5.0)) * 0.04;
+      const netFactor = 0.50 + speedBonus;
+      appEstimatedNetKcal = Math.round(wt * resolvedDistanceKm * netFactor);
+      const bmrNum = bmr && Number(bmr) > 0 ? Number(bmr) : null;
+      const restPerMin = bmrNum ? bmrNum / 1440 : (3.5 * wt) / 200;
+      restingDuringWalkKcal = resolvedDurationMin ? Math.round(restPerMin * resolvedDurationMin) : 0;
+      appEstimatedGrossKcal = appEstimatedNetKcal + restingDuringWalkKcal;
+    } else if (stp > 0 || distInput !== null) {
+      warnings.push("ต้องระบุน้ำหนักตัวใน Body Profile เพื่อคำนวณแคลอรี่จากการเดิน (ระบบไม่สุ่มตัวเลขแทน)");
+    }
+
+    // Apply 4-tier calculation hierarchy
+    let tier = 0;
+    let source = "Estimated by Application";
+    let confidence = "unavailable";
+    let confidenceLabel = "ไม่มีข้อมูล";
+    let netActiveKcal = null;
+    let grossKcal = null;
+
+    if (ahActive !== null) {
+      tier = 1;
+      source = "Apple Health";
+      confidence = "high";
+      confidenceLabel = "สูง (ข้อมูลจาก Apple Health)";
+      netActiveKcal = ahActive;
+      grossKcal = restingDuringWalkKcal != null ? ahActive + restingDuringWalkKcal : null;
+    } else if (distInput !== null && appEstimatedNetKcal !== null) {
+      tier = 2;
+      source = "Estimated by Application";
+      confidence = durInput || spdInput ? "high" : "medium";
+      confidenceLabel = confidence === "high" ? "สูง (ระยะทาง + น้ำหนัก + ความเร็ว)" : "ปานกลาง (ระยะทาง + น้ำหนัก)";
+      netActiveKcal = appEstimatedNetKcal;
+      grossKcal = appEstimatedGrossKcal;
+    } else if (stp > 0 && strideInfo.personalized && appEstimatedNetKcal !== null) {
+      tier = 3;
+      source = "Estimated by Application";
+      confidence = "medium";
+      confidenceLabel = "ปานกลาง (ก้าวเดิน + ช่วงก้าวตามส่วนสูง)";
+      netActiveKcal = appEstimatedNetKcal;
+      grossKcal = appEstimatedGrossKcal;
+    } else if (stp > 0 && appEstimatedNetKcal !== null) {
+      tier = 4;
+      source = "Estimated by Application";
+      confidence = "low";
+      confidenceLabel = "ต่ำ (ก้าวเดินอย่างเดียว — แนะนำกรอกส่วนสูง)";
+      netActiveKcal = appEstimatedNetKcal;
+      grossKcal = appEstimatedGrossKcal;
+      warnings.push("ยังไม่ได้ระบุส่วนสูง จึงใช้ช่วงก้าวมาตรฐาน 0.72 m แนะนำกรอกส่วนสูงใน Body Profile เพื่อความแม่นยำขึ้น");
+    }
+
+    return {
+      tier,
+      source,
+      confidence,
+      confidenceLabel,
+      steps: stp,
+      distanceKm: resolvedDistanceKm,
+      distanceSource,
+      strideM: strideInfo.strideM,
+      strideBasis: strideInfo.basis,
+      durationMin: resolvedDurationMin,
+      speedKmh: resolvedDistanceKm ? resolvedSpeedKmh : null,
+      netActiveKcal,
+      restingDuringWalkKcal,
+      grossKcal,
+      appleHealthActiveKcal: ahActive,
+      appEstimatedNetKcal,
+      appEstimatedGrossKcal,
+      warnings
+    };
+  }
+
+  // Convert MET to NET active MET (MET - 1.0) so we never double-count resting BMR!
+  function calcActivityItemKcal(item, weightKg, { netOnly = true } = {}) {
     if (!item) return 0;
     if (item.customKcal != null && Number.isFinite(Number(item.customKcal)) && Number(item.customKcal) > 0) {
       return Math.round(Number(item.customKcal));
     }
     const mins = Number(item.minutes) || 0;
     const preset = ACTIVITY_PRESETS.find((p) => p.id === item.type);
-    const met = item.met != null ? Number(item.met) : preset?.met ?? 4.5;
-    if (mins <= 0 || !met || !weightKg || weightKg <= 0) return 0;
-    // Standard MET formula: kcal = MET × weight(kg) × hours
-    return Math.round(met * weightKg * (mins / 60));
+    const grossMet = item.met != null ? Number(item.met) : preset?.met ?? 4.5;
+    if (mins <= 0 || !grossMet || !weightKg || weightKg <= 0) return 0;
+    const effectiveMet = netOnly ? Math.max(0, grossMet - 1.0) : grossMet;
+    return Math.round(effectiveMet * weightKg * (mins / 60));
   }
 
-  function calcDailyActivityBurn(activityLog, weightKg) {
-    if (!activityLog) {
-      return { totalBurnKcal: 0, exerciseBurnKcal: 0, extraStepsBurnKcal: 0, extraSteps: 0, totalMinutes: 0, hasWeight: !!(weightKg && weightKg > 0) };
-    }
+  function calculateDailyActivitySummary({
+    activityLog = null,
+    weightKg = null,
+    heightCm = null,
+    sex = null,
+    bmr = null,
+    tdeeMode = "activity_multiplier",
+    activityMult = null
+  } = {}) {
+    const log = activityLog || {};
     const wt = weightKg && Number(weightKg) > 0 ? Number(weightKg) : null;
-    const list = Array.isArray(activityLog.activities) ? activityLog.activities : [];
-    let exerciseBurnKcal = 0;
+    const bmrNum = bmr && Number(bmr) > 0 ? Math.round(Number(bmr)) : null;
+
+    const walking = calculateWalkingEnergy({
+      steps: log.steps,
+      distanceKm: log.distanceKm,
+      durationMin: log.walkingDurationMin,
+      speedKmh: log.walkingSpeedKmh,
+      weightKg: wt,
+      heightCm,
+      sex,
+      bmr: bmrNum,
+      appleHealthActiveKcal: log.appleHealthActiveKcal
+    });
+
+    const list = Array.isArray(log.activities) ? log.activities : [];
+    const overlapWarnings = [...walking.warnings];
+    let rawWorkoutNetKcal = 0;
+    let nonOverlappingWorkoutNetKcal = 0;
+    let skippedOverlapKcal = 0;
     let totalMinutes = 0;
 
     for (const item of list) {
-      exerciseBurnKcal += calcActivityItemKcal(item, wt);
+      const preset = ACTIVITY_PRESETS.find((p) => p.id === item.type);
+      const itemNet = calcActivityItemKcal(item, wt, { netOnly: true });
+      rawWorkoutNetKcal += itemNet;
       totalMinutes += Number(item.minutes) || 0;
+
+      const isStepOverlapping = item.includedInSteps === true || (item.includedInSteps !== false && preset?.overlapsSteps && walking.steps > 0);
+      const isCoveredByAppleHealth = walking.appleHealthActiveKcal !== null && item.includedInAppleHealth !== false;
+
+      if (isCoveredByAppleHealth) {
+        skippedOverlapKcal += itemNet;
+      } else if (isStepOverlapping) {
+        skippedOverlapKcal += itemNet;
+      } else {
+        nonOverlappingWorkoutNetKcal += itemNet;
+      }
     }
 
-    // Legacy activeMin support when no structured activities logged yet
-    const legacyMin = Number(activityLog.activeMin) || 0;
-    if (list.length === 0 && legacyMin > 0) {
+    // Legacy activeMin support when no structured activities logged
+    const legacyMin = Number(log.activeMin) || 0;
+    if (list.length === 0 && legacyMin > 0 && wt && walking.appleHealthActiveKcal === null) {
       totalMinutes = legacyMin;
-      if (wt) exerciseBurnKcal += Math.round(5.0 * wt * (legacyMin / 60));
+      const legacyNet = Math.round(4.0 * wt * (legacyMin / 60)); // 5.0 gross MET - 1.0 rest = 4.0 net MET
+      rawWorkoutNetKcal += legacyNet;
+      nonOverlappingWorkoutNetKcal += legacyNet;
     }
 
-    // Extra steps above everyday baseline (6,000 steps): ~0.04 kcal/step scaled by weight/70
-    const steps = Number(activityLog.steps) || 0;
-    const extraSteps = Math.max(0, steps - 6000);
-    const extraStepsBurnKcal = wt && extraSteps > 0 ? Math.round(extraSteps * 0.04 * (wt / 70)) : 0;
+    if (walking.appleHealthActiveKcal !== null && walking.appEstimatedNetKcal !== null) {
+      overlapWarnings.push("ใช้ค่า Apple Health Active Energy เป็นหลัก และไม่นำแคลอรี่การเดินที่แอปประมาณมาบวกซ้ำ (แสดงเทียบกันได้ด้านล่าง)");
+    }
+    if (skippedOverlapKcal > 0) {
+      overlapWarnings.push(
+        walking.appleHealthActiveKcal !== null
+          ? `ตรวจพบกิจกรรมที่อาจทับซ้อนกับ Apple Health Active Energy (~${skippedOverlapKcal} kcal) ระบบจึงไม่นำมาบวกซ้ำ`
+          : `ตรวจพบกิจกรรมเดิน/วิ่ง/ลู่วิ่งที่ทับซ้อนกับจำนวนก้าวเดินบน iPhone (~${skippedOverlapKcal} kcal) ระบบจึงไม่นำมานับซ้ำ`
+      );
+    }
+
+    const walkingOrAppleActive = walking.netActiveKcal || 0;
+    const totalNetActiveKcal = walkingOrAppleActive + nonOverlappingWorkoutNetKcal;
+
+    // Mode A vs Mode B TDEE Separation (Section 7)
+    const effectiveMode = tdeeMode === "component_based" ? "component_based" : "activity_multiplier";
+    const mult = activityMult && Number(activityMult) >= 1.1 ? Number(activityMult) : 1.2;
+    const baselineTdee = bmrNum
+      ? Math.round(bmrNum * (effectiveMode === "component_based" ? 1.2 : mult))
+      : null;
+
+    // In Activity Multiplier Mode, ordinary movement/exercise is already inside baselineTdee!
+    // Never blindly add the same activity calories on top.
+    const additionalActiveKcal = effectiveMode === "component_based" ? totalNetActiveKcal : 0;
+    const totalEstimatedTdee = baselineTdee !== null ? baselineTdee + additionalActiveKcal : null;
+
+    if (effectiveMode === "activity_multiplier" && totalNetActiveKcal > 0 && mult > 1.2) {
+      overlapWarnings.push(`โหมด Activity Multiplier (×${mult}) รวมกิจกรรมประจำวันไว้ใน Baseline TDEE แล้ว จึงไม่บวกแคลอรี่กิจกรรมซ้ำอัตโนมัติ`);
+    }
+
+    const sources = [];
+    if (walking.appleHealthActiveKcal !== null) sources.push("Apple Health");
+    else if (walking.netActiveKcal !== null) sources.push("Estimated by Application");
+    if (nonOverlappingWorkoutNetKcal > 0) sources.push("Workout Log");
+    if (!sources.length && (walking.steps > 0 || list.length > 0)) sources.push("Manual Entry");
 
     return {
-      totalBurnKcal: exerciseBurnKcal + extraStepsBurnKcal,
-      exerciseBurnKcal,
-      extraStepsBurnKcal,
-      extraSteps,
+      tdeeMode: effectiveMode,
+      tdeeModeLabel: effectiveMode === "component_based"
+        ? "Component-Based Mode (ฐาน Sedentary + บวก Net Active แยก)"
+        : "Activity Multiplier Mode (ตัวคูณกิจกรรมรวมการขยับประจำวันแล้ว)",
+      bmr: bmrNum,
+      baselineTdee,
+      walking,
+      workoutNetKcal: nonOverlappingWorkoutNetKcal,
+      rawWorkoutNetKcal,
+      skippedOverlapKcal,
+      totalNetActiveKcal,
+      additionalActiveKcal,
+      totalEstimatedTdee,
       totalMinutes,
-      hasWeight: !!wt
+      sources,
+      primarySource: sources[0] || "Manual Entry",
+      confidence: walking.confidence !== "unavailable" ? walking.confidence : (nonOverlappingWorkoutNetKcal > 0 ? "medium" : "unavailable"),
+      confidenceLabel: walking.confidence !== "unavailable" ? walking.confidenceLabel : (nonOverlappingWorkoutNetKcal > 0 ? "ปานกลาง (MET)" : "ยังไม่มีข้อมูล"),
+      overlapWarnings: Array.from(new Set(overlapWarnings)),
+      appleHealthRestingKcal: log.appleHealthRestingKcal ? Math.round(Number(log.appleHealthRestingKcal)) : null
     };
   }
 
-  function evaluateDailyEnergyBalance({ consumedCalories, bmr = null, activeGoal = null, activityLog = null, weightKg = null }) {
+  // Backward-compatible wrapper used by existing compact summary helpers
+  function calcDailyActivityBurn(activityLog, weightKg, extraOpts = {}) {
+    const summary = calculateDailyActivitySummary({
+      activityLog,
+      weightKg,
+      heightCm: extraOpts.heightCm ?? null,
+      sex: extraOpts.sex ?? null,
+      bmr: extraOpts.bmr ?? null,
+      tdeeMode: "component_based"
+    });
+    return {
+      totalBurnKcal: summary.totalNetActiveKcal,
+      exerciseBurnKcal: summary.workoutNetKcal,
+      walkingNetKcal: summary.walking.netActiveKcal || 0,
+      walkingGrossKcal: summary.walking.grossKcal || 0,
+      extraStepsBurnKcal: summary.walking.netActiveKcal || 0,
+      distanceKm: summary.walking.distanceKm,
+      totalMinutes: summary.totalMinutes,
+      hasWeight: !!(weightKg && Number(weightKg) > 0),
+      summary
+    };
+  }
+
+  function evaluateDailyEnergyBalance({
+    consumedCalories,
+    bmr = null,
+    activeGoal = null,
+    activityLog = null,
+    weightKg = null,
+    heightCm = null,
+    sex = null,
+    tdeeMode = "activity_multiplier",
+    activityMult = null
+  }) {
     const consumed = consumedCalories !== null && consumedCalories !== undefined ? Number(consumedCalories) : null;
     const bmrNum = bmr !== null && bmr !== undefined && Number(bmr) > 0 ? Math.round(Number(bmr)) : null;
-    const burn = calcDailyActivityBurn(activityLog, weightKg);
+    const summary = calculateDailyActivitySummary({
+      activityLog,
+      weightKg,
+      heightCm,
+      sex,
+      bmr: bmrNum,
+      tdeeMode,
+      activityMult
+    });
+    const burn = {
+      totalBurnKcal: summary.totalNetActiveKcal,
+      exerciseBurnKcal: summary.workoutNetKcal,
+      walkingNetKcal: summary.walking.netActiveKcal || 0,
+      walkingGrossKcal: summary.walking.grossKcal || 0,
+      extraStepsBurnKcal: summary.walking.netActiveKcal || 0,
+      distanceKm: summary.walking.distanceKm,
+      totalMinutes: summary.totalMinutes,
+      hasWeight: !!(weightKg && Number(weightKg) > 0)
+    };
 
-    // Conservative optional allowance: 50% to 100% of extra logged activity burn (avoids overeating/double counting)
-    const suggestedExtraMin = burn.totalBurnKcal >= 40 ? Math.round((burn.totalBurnKcal * 0.5) / 10) * 10 : 0;
-    const suggestedExtraMax = burn.totalBurnKcal >= 40 ? Math.round(burn.totalBurnKcal / 10) * 10 : 0;
+    // Only allow extra dynamic allowance in Component-Based mode (never double-count in Activity Multiplier mode!)
+    const extraForAllowance = summary.additionalActiveKcal;
+    const suggestedExtraMin = extraForAllowance >= 50 ? Math.round((extraForAllowance * 0.5) / 10) * 10 : 0;
+    const suggestedExtraMax = extraForAllowance >= 50 ? Math.round(extraForAllowance / 10) * 10 : 0;
 
     const baseMin = activeGoal ? (activeGoal.caloriesMin ?? activeGoal.calories) : null;
     const baseMax = activeGoal ? (activeGoal.caloriesMax ?? activeGoal.calories) : null;
+    // IMPORTANT: Never automatically overwrite activeGoal; adjustedMin/Max are optional reference bounds only!
     const adjustedMin = baseMin !== null ? baseMin + suggestedExtraMin : null;
     const adjustedMax = baseMax !== null ? baseMax + suggestedExtraMax : null;
 
@@ -1083,14 +1368,15 @@ window.CALC = (() => {
         belowBmr: false,
         bmrDeficitKcal: 0,
         burn,
+        summary,
         suggestedExtraMin,
         suggestedExtraMax,
         adjustedMin,
         adjustedMax,
         headline: "ยังไม่มีบันทึกอาหารในวันนี้",
-        detail: burn.totalBurnKcal > 0
-          ? `วันนี้มีกิจกรรมเพิ่มโดยประมาณ ~${burn.totalBurnKcal} kcal${adjustedMax ? ` (อาจปรับช่วงทานเพิ่มได้เป็น ~${adjustedMin}–${adjustedMax} kcal หากกิจกรรมนี้ยังไม่รวมใน TDEE)` : ""}`
-          : "บันทึกอาหารและกิจกรรมประจำวันเพื่อให้ระบบประเมินความเหมาะสมของพลังงานในวันนั้น"
+        detail: summary.totalNetActiveKcal > 0
+          ? `พลังงาน Net Active วันนี้ ~${summary.totalNetActiveKcal} kcal (${summary.primarySource}) · ${summary.tdeeModeLabel}`
+          : "บันทึกอาหารและจำนวนก้าว/กิจกรรมประจำวันเพื่อให้ระบบประเมินความสมดุลพลังงาน"
       };
     }
 
@@ -1102,12 +1388,13 @@ window.CALC = (() => {
         belowBmr: true,
         bmrDeficitKcal,
         burn,
+        summary,
         suggestedExtraMin,
         suggestedExtraMax,
         adjustedMin,
         adjustedMax,
         headline: `⚠️ ทานต่ำกว่า BMR ขั้นต่ำ (${Math.round(consumed)} / ${bmrNum} kcal — ขาดอีก ${bmrDeficitKcal} kcal)`,
-        detail: `พลังงานที่บันทึกไว้ต่ำกว่า BMR พื้นฐานของร่างกาย หากยังไม่ครบทุกมื้อควรทานเพิ่มให้ถึงอย่างน้อย BMR เพื่อป้องกันความล้าและเสียมวลกล้ามเนื้อ${burn.totalBurnKcal > 0 ? ` · ยิ่งวันนี้มีกิจกรรมเพิ่ม ~${burn.totalBurnKcal} kcal สามารถทานเพิ่มได้อีก` : ""}`
+        detail: `พลังงานที่บันทึกไว้ต่ำกว่า BMR พื้นฐานของร่างกาย หากยังไม่ครบทุกมื้อควรทานเพิ่มให้ถึงอย่างน้อย BMR เพื่อป้องกันความล้าและเสียมวลกล้ามเนื้อ${summary.totalNetActiveKcal > 0 ? ` · วันนี้มี Net Active ~${summary.totalNetActiveKcal} kcal` : ""}`
       };
     }
 
@@ -1119,6 +1406,7 @@ window.CALC = (() => {
         belowBmr: false,
         bmrDeficitKcal: 0,
         burn,
+        summary,
         suggestedExtraMin,
         suggestedExtraMax,
         adjustedMin,
@@ -1141,12 +1429,13 @@ window.CALC = (() => {
         belowBmr: false,
         bmrDeficitKcal: 0,
         burn,
+        summary,
         suggestedExtraMin,
         suggestedExtraMax,
         adjustedMin,
         adjustedMax,
         headline: `📉 วันนี้ทานน้อยกว่าเป้าหมายอยู่ ${underBy} kcal`,
-        detail: `ทานแล้ว ${Math.round(consumed)} kcal (เป้า ${baseMin === baseMax ? baseMin : `${baseMin}–${baseMax}`} kcal)${burn.totalBurnKcal > 0 ? ` · วันนี้มีกิจกรรมเพิ่ม ~${burn.totalBurnKcal} kcal จึงมีพื้นที่ทานเพิ่มได้อีก ~${underBy + suggestedExtraMin}–${underBy + suggestedExtraMax} kcal` : ""}`
+        detail: `ทานแล้ว ${Math.round(consumed)} kcal (เป้า ${baseMin === baseMax ? baseMin : `${baseMin}–${baseMax}`} kcal)${suggestedExtraMax > 0 ? ` · โหมด Component-Based มี Net Active เพิ่ม ~${extraForAllowance} kcal (ปรับเพิ่มได้ถึง ~${adjustedMax} kcal)` : ""}`
       };
     }
 
@@ -1158,18 +1447,19 @@ window.CALC = (() => {
         belowBmr: false,
         bmrDeficitKcal: 0,
         burn,
+        summary,
         suggestedExtraMin,
         suggestedExtraMax,
         adjustedMin,
         adjustedMax,
         headline: `✅ ทานพอดีกับเป้าหมายวันนี้! (${Math.round(consumed)} kcal)`,
-        detail: burn.totalBurnKcal > 0
-          ? `วันนี้มีกิจกรรมเพิ่ม ~${burn.totalBurnKcal} kcal — หากหิวหรือซ้อมหนักกว่าปกติ สามารถปรับทานเพิ่มได้อย่างปลอดภัยอีก ~${suggestedExtraMin}–${suggestedExtraMax} kcal (ถึง ~${adjustedMax} kcal) โดยไม่จำเป็นต้องบวกซ้ำถ้า TDEE รวมไว้แล้ว`
+        detail: suggestedExtraMax > 0
+          ? `โหมด Component-Based: วันนี้มี Net Active ~${extraForAllowance} kcal (สามารถทานเพิ่มตามความหิวได้ถึง ~${adjustedMax} kcal โดยระบบไม่ปรับเป้าหลักอัตโนมัติ)`
           : `พลังงานอยู่ในช่วงเป้าหมายพอดีและสูงกว่า BMR${bmrNum ? ` (${bmrNum} kcal)` : ""} อย่างปลอดภัย`
       };
     }
 
-    if (adjustedMax !== null && burn.totalBurnKcal >= 40 && consumed <= adjustedMax) {
+    if (adjustedMax !== null && suggestedExtraMax > 0 && consumed <= adjustedMax) {
       const overBase = Math.round(consumed - baseMax);
       return {
         status: "on_activity_adjusted",
@@ -1178,16 +1468,17 @@ window.CALC = (() => {
         belowBmr: false,
         bmrDeficitKcal: 0,
         burn,
+        summary,
         suggestedExtraMin,
         suggestedExtraMax,
         adjustedMin,
         adjustedMax,
-        headline: `💪 เกินเป้าฐาน +${overBase} kcal แต่ยังอยู่ในโควตากิจกรรมวันนี้`,
-        detail: `วันนี้คุณขยับ/ออกกำลังกายเพิ่มประมาณ ~${burn.totalBurnKcal} kcal (ช่วงปรับตามกิจกรรมถึง ~${adjustedMax} kcal) จึงถือว่าสมดุลดี ไม่ต้องกังวลครับ`
+        headline: `💪 เกินเป้าฐาน +${overBase} kcal แต่อยู่ในช่วง Net Active วันนี้`,
+        detail: `โหมด Component-Based: วันนี้มี Net Active ~${extraForAllowance} kcal (ช่วงอ้างอิงรวมกิจกรรมถึง ~${adjustedMax} kcal) จึงยังสมดุลดี`
       };
     }
 
-    const overRef = adjustedMax !== null && burn.totalBurnKcal >= 40 ? adjustedMax : baseMax;
+    const overRef = adjustedMax !== null && suggestedExtraMax > 0 ? adjustedMax : baseMax;
     const overBy = Math.round(consumed - overRef);
     return {
       status: "over_target",
@@ -1196,15 +1487,54 @@ window.CALC = (() => {
       belowBmr: false,
       bmrDeficitKcal: 0,
       burn,
+      summary,
       suggestedExtraMin,
       suggestedExtraMax,
       adjustedMin,
       adjustedMax,
       headline: `📈 วันนี้ทานเกินเป้าหมาย +${overBy} kcal`,
-      detail: burn.totalBurnKcal > 0
-        ? `ทานแล้ว ${Math.round(consumed)} kcal (เป้าฐาน ${baseMax} kcal · ช่วงรวมกิจกรรมวันนี้ ~${adjustedMax} kcal) — ไม่ต้องอดมื้อหน้า แค่กลับมากินตามเป้าปกติในวันถัดไป`
-        : `ทานแล้ว ${Math.round(consumed)} kcal เกินเป้าฐาน (${baseMax} kcal) +${overBy} kcal — หากวันนี้มีกิจกรรมหรือเดินเพิ่ม ลองกรอกกิจกรรมเพื่อประเมินใหม่ได้`
+      detail: suggestedExtraMax > 0
+        ? `ทานแล้ว ${Math.round(consumed)} kcal (เป้าฐาน ${baseMax} kcal · ช่วงรวมกิจกรรม ~${adjustedMax} kcal) — กลับมากินตามเป้าปกติในวันถัดไป`
+        : `ทานแล้ว ${Math.round(consumed)} kcal เกินเป้าฐาน (${baseMax} kcal) +${overBy} kcal`
     };
+  }
+
+  // Parse Apple Health JSON/CSV (from iPhone Apple Shortcut or CSV export — no Apple Watch required)
+  function parseAppleHealthPayload(text) {
+    const trimmed = String(text || "").trim();
+    if (!trimmed) throw new Error("ไม่มีข้อมูลให้นำเข้า");
+    // Try JSON first (single object or array of daily objects)
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      const parsed = JSON.parse(trimmed);
+      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      return arr
+        .map((row) => ({
+          date: String(row.date || row.activity_date || todayStr()).slice(0, 10),
+          steps: row.steps != null ? Math.round(Number(row.steps)) : null,
+          distanceKm: row.distanceKm != null ? Number(row.distanceKm) : (row.distance_km != null ? Number(row.distance_km) : null),
+          appleHealthActiveKcal: row.activeEnergyKcal != null ? Number(row.activeEnergyKcal) : (row.appleHealthActiveKcal != null ? Number(row.appleHealthActiveKcal) : (row.active_kcal != null ? Number(row.active_kcal) : null)),
+          appleHealthRestingKcal: row.restingEnergyKcal != null ? Number(row.restingEnergyKcal) : (row.appleHealthRestingKcal != null ? Number(row.appleHealthRestingKcal) : null)
+        }))
+        .filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+    }
+    // CSV fallback: date,steps,distance_km,active_kcal,resting_kcal
+    const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const results = [];
+    for (const line of lines) {
+      if (line.toLowerCase().startsWith("date")) continue;
+      const parts = line.split(",").map((s) => s.trim());
+      if (parts.length >= 2 && /^\d{4}-\d{2}-\d{2}$/.test(parts[0])) {
+        results.push({
+          date: parts[0],
+          steps: parts[1] ? Math.round(Number(parts[1])) : null,
+          distanceKm: parts[2] ? Number(parts[2]) : null,
+          appleHealthActiveKcal: parts[3] ? Number(parts[3]) : null,
+          appleHealthRestingKcal: parts[4] ? Number(parts[4]) : null
+        });
+      }
+    }
+    if (!results.length) throw new Error("รูปแบบไฟล์ไม่ถูกต้อง รองรับ JSON หรือ CSV (date,steps,distance_km,active_kcal,resting_kcal)");
+    return results;
   }
 
   return {
@@ -1216,7 +1546,9 @@ window.CALC = (() => {
     generateRecommendations,
     ACTIVITY_LEVELS, GOAL_PRESETS, verifyMacroCalories, calculateTDEE,
     resolveActiveNutritionGoal, estimateAdaptiveTDEE,
-    ACTIVITY_PRESETS, calcActivityItemKcal, calcDailyActivityBurn, evaluateDailyEnergyBalance,
+    ACTIVITY_PRESETS, estimateStrideLengthM, calculateWalkingEnergy,
+    calcActivityItemKcal, calculateDailyActivitySummary, calcDailyActivityBurn,
+    evaluateDailyEnergyBalance, parseAppleHealthPayload,
     calculateBarbellPlates,
     buildInBodyCards, evaluateInBodyConsistency,
     mergeMealNotesIntoAgg, computeWeeklyNutritionAnalytics, detectDuplicateFoodLog
