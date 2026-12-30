@@ -541,7 +541,38 @@
   }
 
   function equipLabelOf(id) {
+    if (id === "custom") return "กำหนดเอง (Custom)";
     return (REF.exerciseEquipments || []).find((e) => e.id === id)?.label || id || "";
+  }
+
+  function defaultMuscleForGroup(groupId) {
+    const grp = EXERCISE_GROUPS.find((g) => g.id === groupId);
+    return grp?.muscles?.[0] || "chest";
+  }
+
+  function findOrCreateCustomExercise(rawName, { groupId = "all", primary = null, equip = "all", grip = "all" } = {}) {
+    const clean = String(rawName || "").trim();
+    if (!clean) return null;
+    const existing = allExercises().find((e) => e.name.trim().toLowerCase() === clean.toLowerCase());
+    if (existing) return existing;
+    const resolvedPrimary = primary && REF.muscleGroups.some((m) => m.slug === primary)
+      ? primary
+      : defaultMuscleForGroup(groupId);
+    const created = {
+      id: uid("ex"),
+      name: clean,
+      alt: [],
+      equipment: equip && equip !== "all" ? equip : "custom",
+      grip: grip && grip !== "all" ? grip : "standard",
+      type: "strength",
+      compound: true,
+      primary: resolvedPrimary,
+      secondary: [],
+      instructions: "ท่าที่ผู้ใช้พิมพ์เพิ่มเองในตารางซ้อม",
+      isRef: false
+    };
+    state.customExercises.push(created);
+    return created;
   }
 
   function gripLabelOf(id) {
@@ -1490,19 +1521,33 @@
                 </div>
                 ${dayQuery.trim() ? `
                   <div class="stack" style="gap:5px">
-                    <div style="font-size:11px;color:var(--muted)">พบ <b>${matchedExs.length}</b> ท่า — คลิกเพื่อเพิ่มเข้าวันซ้อมทันที:</div>
+                    <div style="font-size:11px;color:var(--muted)">พบ <b>${matchedExs.length}</b> ท่า — คลิกเพื่อเพิ่มเข้าวันซ้อมทันที หรือสร้างเป็นท่าใหม่ชื่อนี้ได้เลย:</div>
                     <div class="row" style="gap:5px;flex-wrap:wrap">
-                      ${matchedExs.slice(0, 8).map((e) => `<button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-add-day-ex="${day.id}:${e.id}">+ ${esc(e.name)}${e.grip && e.grip !== "standard" ? ` (${esc(gripLabelOf(e.grip).split(" (")[0])})` : ""}</button>`).join("") || `<span style="font-size:12px;color:var(--muted)">ไม่พบท่าที่ตรงกับ "${esc(dayQuery)}"</span>`}
+                      ${matchedExs.slice(0, 8).map((e) => `<button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-add-day-ex="${day.id}:${e.id}">+ ${esc(e.name)}${e.grip && e.grip !== "standard" ? ` (${esc(gripLabelOf(e.grip).split(" (")[0])})` : ""}</button>`).join("")}
+                      <button type="button" class="btn btn-primary btn-sm btn-pill" data-quick-create-day-ex="${day.id}">✨ + เพิ่มท่าชื่อ "${esc(dayQuery.trim())}"</button>
                     </div>
                   </div>` : ""}
                 <form class="add-day-ex-form grid grid-4" data-day-id="${day.id}" style="gap:8px;align-items:end">
-                  <div class="field" style="grid-column:span 2"><label>เลือกท่า (${matchedExs.length} ท่าที่ตรงเงื่อนไข)</label>
+                  <div class="field" style="grid-column:span 2"><label>เลือกท่าจากคลัง (${matchedExs.length} ท่าที่ตรงเงื่อนไข)</label>
                     <select name="exerciseId">${renderExerciseOptions(matchedExs, selectedGrp)}</select>
                   </div>
                   <div class="field"><label>จำนวนเซต</label><input type="number" name="sets" value="3" min="1" max="20" /></div>
                   <div class="field"><label>ช่วงครั้ง</label><input name="reps" value="8-12" /></div>
-                  <button class="btn btn-outline btn-sm" type="submit" style="grid-column:1/-1" ${matchedExs.length === 0 ? "disabled" : ""}>+ เพิ่มท่าเข้าวันซ้อม</button>
+                  <button class="btn btn-outline btn-sm" type="submit" style="grid-column:1/-1" ${matchedExs.length === 0 ? "disabled" : ""}>+ เพิ่มท่าที่เลือกเข้าวันซ้อม</button>
                 </form>
+                <div style="border-top:1px dashed var(--border);padding-top:9px;margin-top:2px">
+                  <form class="add-day-custom-ex-form grid grid-4" data-day-id="${day.id}" style="gap:8px;align-items:end">
+                    <div class="field" style="grid-column:span 2"><label>✍️ หรือพิมพ์ชื่อท่าด้วยตัวเอง</label><input name="customName" required placeholder="เช่น เครื่องดันอกยิมบ้าน, ดึงหลังกริปพิเศษ..." /></div>
+                    <div class="field"><label>กล้ามเนื้อหลัก</label>
+                      <select name="primary">${REF.muscleGroups.map((m) => `<option value="${m.slug}" ${m.slug === defaultMuscleForGroup(selectedGrp) ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
+                    </div>
+                    <div class="row" style="gap:6px">
+                      <div class="field" style="flex:1"><label>เซต</label><input type="number" name="sets" value="3" min="1" max="20" /></div>
+                      <div class="field" style="flex:1"><label>ครั้ง</label><input name="reps" value="8-12" /></div>
+                    </div>
+                    <button class="btn btn-primary btn-sm" type="submit" style="grid-column:1/-1">✍️ + เพิ่มท่าที่พิมพ์เองเข้าวันซ้อม</button>
+                  </form>
+                </div>
               </div>
               ${day.exercises.length === 0 ? `<div class="card-sub">ยังไม่มีท่าในวันนี้</div>` : `
                 <div class="stack" style="gap:6px">
@@ -1514,6 +1559,7 @@
                     return `<div class="row-between" style="padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">
                       <span><b>${idx + 1}. ${esc(ex?.name || "Exercise")}</b> ${grp ? `<span class="badge badge-raw">${esc(grp.short)}</span>` : ""} ${eqShort ? `<span class="badge">${esc(eqShort)}</span>` : ""} ${grShort ? `<span class="badge badge-cooked">✊ ${esc(grShort)}</span>` : ""} — ${de.targetSets} เซต × ${esc(de.targetReps)} ครั้ง</span>
                       <div class="row">
+                        ${ex && !ex.isRef ? `<button class="btn btn-ghost btn-sm" data-rename-custom-ex="${ex.id}" title="แก้ไขชื่อท่าที่สร้างเอง">✏️</button>` : ""}
                         <button class="btn btn-ghost btn-sm" data-move-ex="${day.id}:${idx}:-1" ${idx === 0 ? "disabled" : ""}>↑</button>
                         <button class="btn btn-ghost btn-sm" data-move-ex="${day.id}:${idx}:1" ${idx === day.exercises.length - 1 ? "disabled" : ""}>↓</button>
                         <button class="btn btn-ghost btn-sm" data-rem-ex="${day.id}:${idx}" style="color:var(--danger)">ลบ</button>
@@ -1643,14 +1689,24 @@
               </div>
               ${ui.sessionExSearch.trim() ? `
                 <div class="stack" style="gap:5px">
-                  <div style="font-size:11px;color:var(--muted)">ผลการค้นหาด่วน (คลิกเพื่อเพิ่มเข้าเซสชันทันที):</div>
+                  <div style="font-size:11px;color:var(--muted)">ผลการค้นหาด่วน (คลิกเพื่อเพิ่มเข้าเซสชันทันที หรือสร้างเป็นท่าใหม่):</div>
                   <div class="row" style="gap:5px;flex-wrap:wrap">
-                    ${sessMatchedExs.slice(0, 8).map((e) => `<button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-add-sess-ex="${e.id}">+ ${esc(e.name)}${e.grip && e.grip !== "standard" ? ` (${esc(gripLabelOf(e.grip).split(" (")[0])})` : ""}</button>`).join("") || `<span style="font-size:12px;color:var(--muted)">ไม่พบท่าที่ตรงกับ "${esc(ui.sessionExSearch)}"</span>`}
+                    ${sessMatchedExs.slice(0, 8).map((e) => `<button type="button" class="btn btn-outline btn-sm btn-pill" data-quick-add-sess-ex="${e.id}">+ ${esc(e.name)}${e.grip && e.grip !== "standard" ? ` (${esc(gripLabelOf(e.grip).split(" (")[0])})` : ""}</button>`).join("")}
+                    <button type="button" class="btn btn-primary btn-sm btn-pill" id="quick-create-sess-ex">✨ + เพิ่มท่าชื่อ "${esc(ui.sessionExSearch.trim())}"</button>
                   </div>
                 </div>` : ""}
               <div class="row">
                 <select id="session-add-ex-select" style="flex:1">${renderExerciseOptions(sessMatchedExs, ui.sessionExGroup)}</select>
                 <button class="btn btn-primary btn-sm" id="session-add-ex-btn" ${sessMatchedExs.length === 0 ? "disabled" : ""}>+ เพิ่มท่าเข้าเซสชัน</button>
+              </div>
+              <div style="border-top:1px dashed var(--border);padding-top:9px;margin-top:2px">
+                <form id="session-custom-ex-form" class="row" style="gap:6px;align-items:end">
+                  <div class="field" style="flex:2;min-width:180px"><label>✍️ หรือพิมพ์ชื่อท่าด้วยตัวเองเข้าเซสชัน</label><input id="session-custom-ex-name" required placeholder="พิมพ์ชื่อท่าเองเพื่อเล่นทันที..." /></div>
+                  <div class="field" style="flex:1;min-width:130px"><label>กล้ามเนื้อหลัก</label>
+                    <select id="session-custom-ex-primary">${REF.muscleGroups.map((m) => `<option value="${m.slug}" ${m.slug === defaultMuscleForGroup(ui.sessionExGroup) ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
+                  </div>
+                  <button class="btn btn-primary btn-sm" type="submit">✍️ + เพิ่มท่าที่พิมพ์เอง</button>
+                </form>
               </div>
             </div>` : ""}
         </div>`;
@@ -3622,6 +3678,54 @@
       ui.dayExSearchMap[dayId] = "";
       save(); render(); toast("✓ เพิ่มท่าเข้าวันซ้อมแล้ว");
     }));
+    root.querySelectorAll("[data-quick-create-day-ex]").forEach((b) => b.addEventListener("click", () => {
+      const dayId = b.dataset.quickCreateDayEx;
+      const prog = state.programs.find((p) => p.id === ui.selectedProgramId);
+      const day = prog?.days.find((d) => d.id === dayId);
+      const rawName = (ui.dayExSearchMap[dayId] || "").trim();
+      if (!day || !rawName) return;
+      const ex = findOrCreateCustomExercise(rawName, {
+        groupId: ui.dayExGroupMap[dayId] || "all",
+        equip: ui.dayExEquipMap[dayId] || "all",
+        grip: ui.dayExGripMap[dayId] || "all"
+      });
+      if (!ex) return;
+      const form = root.querySelector(`.add-day-ex-form[data-day-id="${dayId}"]`);
+      const sets = Number(form?.elements?.sets?.value) || 3;
+      const reps = form?.elements?.reps?.value || "8-12";
+      day.exercises.push({ exerciseId: ex.id, targetSets: sets, targetReps: reps });
+      ui.dayExSearchMap[dayId] = "";
+      save(); render(); toast(`✍️ เพิ่มท่า "${ex.name}" เข้าวันซ้อมแล้ว`);
+    }));
+    root.querySelectorAll(".add-day-custom-ex-form").forEach((f) => f.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const dayId = f.dataset.dayId;
+      const prog = state.programs.find((p) => p.id === ui.selectedProgramId);
+      const day = prog?.days.find((d) => d.id === dayId);
+      const rawName = f.elements.customName.value.trim();
+      if (!day || !rawName) return;
+      const ex = findOrCreateCustomExercise(rawName, {
+        groupId: ui.dayExGroupMap[dayId] || "all",
+        primary: f.elements.primary?.value || null,
+        equip: ui.dayExEquipMap[dayId] || "all",
+        grip: ui.dayExGripMap[dayId] || "all"
+      });
+      if (!ex) return;
+      day.exercises.push({
+        exerciseId: ex.id,
+        targetSets: Number(f.elements.sets.value) || 3,
+        targetReps: f.elements.reps.value || "8-12"
+      });
+      save(); render(); toast(`✍️ เพิ่มท่า "${ex.name}" เข้าวันซ้อมแล้ว`);
+    }));
+    root.querySelectorAll("[data-rename-custom-ex]").forEach((b) => b.addEventListener("click", () => {
+      const ex = state.customExercises.find((e) => e.id === b.dataset.renameCustomEx);
+      if (!ex) return;
+      const nextName = prompt("แก้ไขชื่อท่าออกกำลังกาย:", ex.name);
+      if (!nextName || !nextName.trim()) return;
+      ex.name = nextName.trim();
+      save(); render(); toast(`✏️ เปลี่ยนชื่อท่าเป็น "${ex.name}" แล้ว`);
+    }));
     root.querySelectorAll("[data-sess-ex-group]").forEach((b) => b.addEventListener("click", () => {
       ui.sessionExGroup = b.dataset.sessExGroup;
       render();
@@ -3644,6 +3748,35 @@
       ui.sessionExSearch = "";
       save(); render(); toast("✓ เพิ่มท่าเข้าเซสชันแล้ว");
     }));
+    document.getElementById("quick-create-sess-ex")?.addEventListener("click", () => {
+      const sess = state.sessions.find((s) => s.id === ui.activeSessionId);
+      const rawName = (ui.sessionExSearch || "").trim();
+      if (!sess || !rawName) return;
+      const ex = findOrCreateCustomExercise(rawName, {
+        groupId: ui.sessionExGroup,
+        equip: ui.sessionExEquip,
+        grip: ui.sessionExGrip
+      });
+      if (!ex) return;
+      sess.sets.push({ id: uid("set"), exerciseId: ex.id, setType: "working", weightKg: null, reps: null, rir: null, completed: false });
+      ui.sessionExSearch = "";
+      save(); render(); toast(`✍️ เพิ่มท่า "${ex.name}" เข้าเซสชันแล้ว`);
+    });
+    document.getElementById("session-custom-ex-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const sess = state.sessions.find((s) => s.id === ui.activeSessionId);
+      const rawName = document.getElementById("session-custom-ex-name")?.value.trim();
+      if (!sess || !rawName) return;
+      const ex = findOrCreateCustomExercise(rawName, {
+        groupId: ui.sessionExGroup,
+        primary: document.getElementById("session-custom-ex-primary")?.value || null,
+        equip: ui.sessionExEquip,
+        grip: ui.sessionExGrip
+      });
+      if (!ex) return;
+      sess.sets.push({ id: uid("set"), exerciseId: ex.id, setType: "working", weightKg: null, reps: null, rir: null, completed: false });
+      save(); render(); toast(`✍️ เพิ่มท่า "${ex.name}" เข้าเซสชันแล้ว`);
+    });
 
     document.getElementById("toggle-add-ex-btn")?.addEventListener("click", () => {
       ui.showAddExerciseForm = !ui.showAddExerciseForm;
